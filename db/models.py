@@ -14,6 +14,7 @@ import re
 import math
 import sqlite3
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Optional
 from snn.neuron import INTERVAL_SCALE, MIN_INTERVAL_HOURS
@@ -172,6 +173,17 @@ def get_snn_state(conn: sqlite3.Connection, card_id: int) -> Optional[sqlite3.Ro
     ).fetchone()
 
 
+@contextmanager
+def review_transaction(conn: sqlite3.Connection):
+    """Acquire a writer slot before reading a card, or join the caller's transaction."""
+    if conn.in_transaction:
+        yield
+    else:
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            yield
+
+
 def update_snn_state(
     conn: sqlite3.Connection,
     card_id: int,
@@ -182,14 +194,14 @@ def update_snn_state(
     reviewed: bool = True,
     t_mem: float | None = None,
 ):
-    conn.execute(
-        """UPDATE snn_state
-           SET weight = ?, v_mem = ?, t_last = ?, t_mem = ?,
-               review_count = review_count + ?
-           WHERE card_id = ?""",
-        (weight, v_mem, t_last, t_last if t_mem is None else t_mem, int(reviewed), card_id)
-    )
-    conn.commit()
+    with review_transaction(conn):
+        conn.execute(
+            """UPDATE snn_state
+               SET weight = ?, v_mem = ?, t_last = ?, t_mem = ?,
+                   review_count = review_count + ?
+               WHERE card_id = ?""",
+            (weight, v_mem, t_last, t_last if t_mem is None else t_mem, int(reviewed), card_id)
+        )
 
 
 def get_due_cards(conn: sqlite3.Connection, deck_id: int, t_now: float | None = None) -> list[sqlite3.Row]:
@@ -229,14 +241,17 @@ def log_review(
     weight_before: float,
     weight_after: float,
     interval_hours: float,
+    *,
+    reviewed_at: float | None = None,
 ):
-    conn.execute(
-        """INSERT INTO reviews
-           (card_id, reviewed_at, rating, weight_before, weight_after, interval_hours)
-           VALUES (?, ?, ?, ?, ?, ?)""",
-        (card_id, time.time(), rating, weight_before, weight_after, interval_hours)
-    )
-    conn.commit()
+    with review_transaction(conn):
+        conn.execute(
+            """INSERT INTO reviews
+               (card_id, reviewed_at, rating, weight_before, weight_after, interval_hours)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (card_id, time.time() if reviewed_at is None else reviewed_at, rating,
+             weight_before, weight_after, interval_hours)
+        )
 
 
 # ------------------------------------------------------------------

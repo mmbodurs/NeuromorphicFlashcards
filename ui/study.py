@@ -14,10 +14,16 @@ import time
 import streamlit as st
 from db.models import (
     get_connection, initialize_db, list_decks, get_due_cards, get_next_due_timestamp,
-    get_snn_state, update_snn_state, log_review,
+    get_snn_state, update_snn_state, log_review, review_transaction,
     get_cards_primed_by, get_link_refs,
 )
 from snn.scheduler import CardScheduler, LATERAL_WEIGHT
+
+
+def _card_scheduler(conn, card_id):
+    state = get_snn_state(conn, card_id)
+    return CardScheduler(weight=state["weight"], v_mem=state["v_mem"],
+                         t_last=state["t_last"], t_mem=state["t_mem"])
 
 
 def render():
@@ -79,13 +85,7 @@ def render():
     st.markdown("---")
 
     # Stability badge
-    snn_row = get_snn_state(conn, card["id"])
-    scheduler = CardScheduler(
-        weight=snn_row["weight"],
-        v_mem=snn_row["v_mem"],
-        t_last=snn_row["t_last"],
-        t_mem=snn_row["t_mem"],
-    )
+    scheduler = _card_scheduler(conn, card["id"])
     stability = scheduler.stability_label()
     badge_color = {
         "New": "#888888", "Learning": "#E07B39",
@@ -156,11 +156,7 @@ def render():
                     chosen_rating = rating
 
         if chosen_rating is not None:
-            _process_rating(conn, card, scheduler, chosen_rating)
-
-            # After the STDP update, propagate a lateral spike to all cards
-            # that reference this card with [[card front]] in their text.
-            lateral_events = _apply_lateral_priming(conn, card, chosen_rating, deck_id)
+            lateral_events = _review_with_links(conn, card, chosen_rating, deck_id)
             st.session_state.lateral_log = lateral_events
 
             st.session_state.study_idx += 1
@@ -176,7 +172,16 @@ def render():
 # Lateral priming — propagate spike to linked cards
 # ------------------------------------------------------------------
 
-def _apply_lateral_priming(conn, card: dict, rating: int, deck_id: int) -> list[dict]:
+def _review_with_links(conn, card, rating, deck_id):
+    """Persist one answer, its history, and all linked signals as one transaction."""
+    with review_transaction(conn):
+        now = time.time()
+        scheduler = _card_scheduler(conn, card["id"])
+        _process_rating(conn, card, scheduler, rating, now)
+        return _apply_lateral_priming(conn, card, rating, deck_id, now)
+
+
+def _apply_lateral_priming(conn, card: dict, rating: int, deck_id: int, t_now=None) -> list[dict]:
     """
     After Card B is reviewed with `rating`, find all cards that depend on B
     (i.e., contain [[B front]] in their text) and inject lateral current.
@@ -190,16 +195,11 @@ def _apply_lateral_priming(conn, card: dict, rating: int, deck_id: int) -> list[
 
     primed_cards = get_cards_primed_by(conn, card["id"], deck_id)
     events = []
-    t_now = time.time()
+    if t_now is None:
+        t_now = time.time()
 
     for target in primed_cards:
-        target_snn = get_snn_state(conn, target["id"])
-        target_scheduler = CardScheduler(
-            weight=target_snn["weight"],
-            v_mem=target_snn["v_mem"],
-            t_last=target_snn["t_last"],
-            t_mem=target_snn["t_mem"],
-        )
+        target_scheduler = _card_scheduler(conn, target["id"])
 
         # Compute the lateral current before injection for display purposes
         lateral_current = LATERAL_WEIGHT * spike_strength
@@ -340,9 +340,10 @@ def _strip_links(text: str) -> str:
 # Original helpers (unchanged)
 # ------------------------------------------------------------------
 
-def _process_rating(conn, card, scheduler: CardScheduler, rating: int):
+def _process_rating(conn, card, scheduler: CardScheduler, rating: int, t_now=None):
     """Apply STDP update and persist to DB."""
-    t_now = time.time()
+    if t_now is None:
+        t_now = time.time()
     w_before = scheduler.memory_strength()
     w_after, explanation = scheduler.review(rating, t_now)
 
@@ -359,7 +360,8 @@ def _process_rating(conn, card, scheduler: CardScheduler, rating: int):
         rating=rating,
         weight_before=w_before,
         weight_after=w_after,
-        interval_hours=scheduler.next_review_in_hours(),
+        interval_hours=scheduler.neuron.next_interval_hours(),
+        reviewed_at=t_now,
     )
 
 
