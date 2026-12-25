@@ -2,6 +2,8 @@
 
 Stored weights and voltage are post-event values. Each call returns new values.
 The LIF readout records evoked activity; only the two traces predict recall.
+Optional slow_days sets one decay constant per card in days, held fixed until
+the next event. It must be finite and strictly greater than tau_fast.
 """
 
 from dataclasses import dataclass, astuple
@@ -76,20 +78,29 @@ def _readout(fast, slow, p):
     return np.exp(-np.logaddexp(0, -logits))
 
 
-def _traces(fast, slow, days, p):
+def _slow_tau(p, slow_days):
+    if slow_days is None:
+        return p.tau_slow
+    tau = np.asarray(slow_days, dtype=float)
+    if not np.all(np.isfinite(tau) & (tau > p.tau_fast)):
+        raise ValueError("Slow decay must be finite and longer than fast decay")
+    return tau
+
+
+def _traces(fast, slow, days, p, slow_days):
     days = _bounded(days, "elapsed days", np.inf)
     return (_decay(_bounded(fast, "fast trace"), days, p.tau_fast),
-            _decay(_bounded(slow, "slow trace"), days, p.tau_slow))
+            _decay(_bounded(slow, "slow trace"), days, _slow_tau(p, slow_days)))
 
 
-def predict(fast, slow, days, p=DEFAULT):
+def predict(fast, slow, days, p=DEFAULT, *, slow_days=None):
     """Return sigmoid(gain*(alpha*F+(1-alpha)*S-threshold)) before a review.
     F=f*exp(-days/tau_fast), S=s*exp(-days/tau_slow); days >= 0.
     """
-    return _readout(*_traces(fast, slow, days, p), p)
+    return _readout(*_traces(fast, slow, days, p, slow_days), p)
 
 
-def advance(fast, slow, voltage, days, rating, p=DEFAULT):
+def advance(fast, slow, voltage, days, rating, p=DEFAULT, *, slow_days=None):
     """Apply one direct event per card, preserving order in successive calls.
 
     Given decayed F,S and pre-answer probability P, grades 2..4 add
@@ -101,7 +112,7 @@ def advance(fast, slow, voltage, days, rating, p=DEFAULT):
     rating = np.asarray(rating)
     if rating.dtype.kind not in "iu" or not np.all((rating >= 1) & (rating <= 4)):
         raise ValueError("Expected integer grades 1 through 4")
-    fast, slow = _traces(fast, slow, days, p)
+    fast, slow = _traces(fast, slow, days, p, slow_days)
     fast, slow, voltage, days, rating = np.broadcast_arrays(
         fast, slow, _bounded(voltage, "voltage"), days, rating)
     probability = _readout(fast, slow, p)
@@ -115,16 +126,17 @@ def advance(fast, slow, voltage, days, rating, p=DEFAULT):
                   peak, fired, np.where(fired, 0, peak))
 
 
-def schedule(fast, slow, p=DEFAULT):
+def schedule(fast, slow, p=DEFAULT, *, slow_days=None):
     """Solve logit(P(days)) = logit(target) within the configured day bounds.
     Return (days, reason). Unreachable targets select the nearest boundary.
     Interior roots use bisection with an absolute bracket width <= 1e-8 days.
     """
-    fast, slow = np.broadcast_arrays(_bounded(fast, "fast trace"), _bounded(slow, "slow trace"))
+    fast, slow, tau = np.broadcast_arrays(
+        _bounded(fast, "fast trace"), _bounded(slow, "slow trace"), _slow_tau(p, slow_days))
     target = np.log(p.target) - np.log1p(-p.target)
 
     def above(days):
-        drive = _drive(_decay(fast, days, p.tau_fast), _decay(slow, days, p.tau_slow), p)
+        drive = _drive(_decay(fast, days, p.tau_fast), _decay(slow, days, tau), p)
         return p.gain * (drive - p.threshold) - target
 
     low = np.full(fast.shape, p.min_days, dtype=float)
