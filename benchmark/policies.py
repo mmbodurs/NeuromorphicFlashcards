@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 import numpy as np
 from fsrs import Card, Rating, Scheduler
 
-from snn.dual_trace import DEFAULT, advance, predict, schedule
+from snn.dual_trace import DEFAULT, Parameters, advance, predict, schedule
 from snn.neuron import INTERVAL_SCALE, MIN_INTERVAL_HOURS
 from snn.stdp import STDPConfig, stdp_delta_w, weight_after_delta
 
@@ -29,6 +29,18 @@ class DualTrace:
         self.fast[ids], self.slow[ids] = result.fast, result.slow
         self.voltage[ids], self.last[ids] = result.voltage, now
         return interval
+
+
+class ConsolidatedTrace(DualTrace):
+    """Experimental fixed parameters selected on synthetic seeds 61 through 65.
+
+    Retain the same 90% target and 4-hour to 30-day search window.
+    Give the slow trace 80% of the readout and a 225-day time constant.
+    """
+    name = "Consolidated"
+
+    def __init__(self, cards):
+        super().__init__(cards, Parameters(tau_slow=225, alpha=0.2, eta_slow=0.55, retained=0.75))
 
 
 class SM2:
@@ -99,3 +111,4 @@ class Legacy:
 
 
 POLICIES = (DualTrace, SM2, FSRS, Legacy)
+TRACE_COMPARISON = (*POLICIES, ConsolidatedTrace)

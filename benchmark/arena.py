@@ -5,11 +5,11 @@ per-card random draws by exposure number. No user database is accessed.
 Initial presentations are excluded from both scores and review counts.
 """
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 
 import numpy as np
 
-from .policies import POLICIES, DualTrace, SM2
+from .policies import POLICIES, TRACE_COMPARISON, DualTrace, SM2
 
 
 def _observations(outcomes, probabilities):
@@ -121,11 +121,11 @@ class Students:
         return np.where(success, np.select([quality < 0.2, quality < 0.8], [2, 3], default=4), 1)
 
 
-def _replay(cards, events, seed):
+def _replay(cards, events, seed, policies=POLICIES):
     rng = np.random.default_rng([seed, 1])
     ids = np.arange(cards)
     students = Students(cards, seed)
-    models = [policy(cards) for policy in POLICIES]
+    models = [policy(cards) for policy in policies]
     predictions = {m.name: [] for m in models if hasattr(m, "predict")}
     outcomes = []
     sm2 = next(model for model in models if isinstance(model, SM2))
@@ -154,6 +154,8 @@ def _replay(cards, events, seed):
     results = {}
     for model in models:
         row = {"model": model.name, "test_events": holdout*cards, "validation_events": holdout*cards}
+        if isinstance(model, DualTrace):
+            row["parameters"] = asdict(model.params)
         row.update(log_loss=None, rmse=None, validation_log_loss=None, validation_rmse=None)
         report = row
         forecast = predictions.get(model.name)
@@ -240,15 +242,16 @@ def _workload(policy, cards, days, seed):
     return result
 
 
-def evaluate(cards=1000, events=20, days=180, seed=421):
+def evaluate(cards=1000, events=20, days=180, seed=421, *, compare_traces=False):
     """Return chronological holdout metrics and free-running daily probe results.
     Events >= 5, cards and days >= 1, seed >= 0; all counts are integers.
     """
     for value, minimum in [(cards, 1), (events, 5), (days, 1), (seed, 0)]:
         if type(value) is not int or value < minimum:
             raise ValueError("Invalid trial size or seed")
-    rows = _replay(cards, events, seed)
-    for policy in POLICIES:
+    policies = TRACE_COMPARISON if compare_traces else POLICIES
+    rows = _replay(cards, events, seed, policies)
+    for policy in policies:
         row = rows[policy.name]
         row.update(_workload(policy, cards, days, seed))
         errors = row.get("calibration", row).pop("profile_errors", {})

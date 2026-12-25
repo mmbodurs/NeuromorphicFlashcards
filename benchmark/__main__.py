@@ -13,6 +13,8 @@ def main(argv=None):
     trial.add_argument("--events", type=int, default=20, help="Common replay rounds including introduction")
     trial.add_argument("--days", type=int, default=180, help="Independent workload horizon")
     trial.add_argument("--seed", type=int, default=421)
+    trial.add_argument("--compare-traces", action="store_true",
+                       help="Also evaluate experimental two-trace schedules at the same 90%% target")
     trial.add_argument("--json", action="store_true", help="Include validation, calibration bins and profile results")
     plot = commands.add_parser("plot", help="Save membrane and synaptic weight curves")
     plot.add_argument("--times", default="0,0.15,0.3,0.45,1,2,4,7,10", help="Review days, comma-separated")
@@ -31,6 +33,8 @@ def main(argv=None):
             return
         from .arena import evaluate
         settings = dict(cards=args.cards, events=args.events, days=args.days, seed=args.seed)
+        if args.compare_traces:
+            settings["compare_traces"] = True
         results = evaluate(**settings)
     except (ValueError, OSError) as error:
         parser.error(str(error))
