@@ -44,6 +44,7 @@ def render():
     due_cards = get_due_cards(conn, deck_id)
 
     if not due_cards:
+        st.session_state.pop("pending_ids", None)
         st.success("🎉 All caught up! No cards due in this deck right now.")
         _show_next_due(conn, deck_id)
         return
@@ -51,35 +52,26 @@ def render():
     st.info(f"**{len(due_cards)}** card(s) due")
 
     # -- Session state initialization --
-    if "study_queue" not in st.session_state or st.session_state.get("study_deck") != deck_id:
-        st.session_state.study_queue = [dict(c) for c in due_cards]
+    if "pending_ids" not in st.session_state or st.session_state.get("study_deck") != deck_id:
+        st.session_state.pending_ids = []
         st.session_state.study_deck = deck_id
         st.session_state.study_idx = 0
         st.session_state.show_back = False
-        st.session_state.session_done = False
         # lateral_log stores priming events to display after each rating
         st.session_state.lateral_log = []
 
-    if st.session_state.session_done:
-        st.balloons()
-        st.success("Session complete! All due cards reviewed.")
-        if st.button("Start again"):
-            del st.session_state["study_queue"]
-            del st.session_state["session_done"]
-            st.rerun()
-        return
-
-    queue = st.session_state.study_queue
-    idx = st.session_state.study_idx
-
-    if idx >= len(queue):
-        st.session_state.session_done = True
-        st.rerun()
-        return
-
-    card = queue[idx]
-    progress = idx / len(queue)
-    st.progress(progress, text=f"Card {idx + 1} of {len(queue)}")
+    due_by_id = {row["id"]: row for row in due_cards}
+    previous = st.session_state.pending_ids
+    pending = [i for i in previous if i in due_by_id]
+    known = set(pending)
+    pending.extend(i for i in due_by_id if i not in known)
+    if previous and previous[0] != pending[0]:
+        st.session_state.show_back = False
+    st.session_state.pending_ids = pending
+    card = dict(due_by_id[pending[0]])
+    completed = st.session_state.study_idx
+    total = completed + len(pending)
+    st.progress(completed / total, text=f"Card {completed + 1} of {total}")
 
     # -- Card display --
     st.markdown("---")
@@ -160,6 +152,7 @@ def render():
             st.session_state.lateral_log = lateral_events
 
             st.session_state.study_idx += 1
+            st.session_state.pending_ids = pending[1:]
             st.session_state.show_back = False
             st.rerun()
 
