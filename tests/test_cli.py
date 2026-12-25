@@ -36,7 +36,8 @@ def test_module_entrypoint_writes_png_outside_project(tmp_path):
     out = tmp_path / "sample.png"
     result = subprocess.run([sys.executable, "-B", "-m", "benchmark", "plot",
                              "--output", str(out), "--times", "0,0.5,2",
-                             "--ratings", "3,1,4"], capture_output=True, text=True)
+                             "--ratings", "3,1,4"], stdin=subprocess.DEVNULL,
+                            capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     assert out.read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
 

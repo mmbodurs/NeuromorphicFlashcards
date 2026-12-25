@@ -84,6 +84,7 @@ def render():
         weight=snn_row["weight"],
         v_mem=snn_row["v_mem"],
         t_last=snn_row["t_last"],
+        t_mem=snn_row["t_mem"],
     )
     stability = scheduler.stability_label()
     badge_color = {
@@ -197,6 +198,7 @@ def _apply_lateral_priming(conn, card: dict, rating: int, deck_id: int) -> list[
             weight=target_snn["weight"],
             v_mem=target_snn["v_mem"],
             t_last=target_snn["t_last"],
+            t_mem=target_snn["t_mem"],
         )
 
         # Compute the lateral current before injection for display purposes
@@ -218,6 +220,7 @@ def _apply_lateral_priming(conn, card: dict, rating: int, deck_id: int) -> list[
             v_mem=target_scheduler.neuron.V,
             t_last=target_scheduler.neuron.t_last,
             reviewed=False,
+            t_mem=target_scheduler.neuron.t_mem,
         )
 
         events.append({

@@ -55,7 +55,8 @@ def initialize_db(conn: sqlite3.Connection):
             weight      REAL NOT NULL DEFAULT 0.05,
             v_mem       REAL NOT NULL DEFAULT 0.0,
             t_last      REAL NOT NULL,
-            review_count INTEGER NOT NULL DEFAULT 0
+            review_count INTEGER NOT NULL DEFAULT 0,
+            t_mem       REAL
         );
 
         CREATE TABLE IF NOT EXISTS reviews (
@@ -68,7 +69,15 @@ def initialize_db(conn: sqlite3.Connection):
             interval_hours REAL NOT NULL
         );
     """)
-    conn.commit()
+    # Older rows use t_last as their membrane timestamp until the next input.
+    def has_membrane_clock():
+        return any(row[1] == "t_mem" for row in conn.execute("PRAGMA table_info(snn_state)"))
+
+    if not has_membrane_clock():
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if not has_membrane_clock():
+                conn.execute("ALTER TABLE snn_state ADD COLUMN t_mem REAL")
 
 
 # ------------------------------------------------------------------
@@ -166,13 +175,14 @@ def update_snn_state(
     t_last: float,
     *,
     reviewed: bool = True,
+    t_mem: float | None = None,
 ):
     conn.execute(
         """UPDATE snn_state
-           SET weight = ?, v_mem = ?, t_last = ?,
+           SET weight = ?, v_mem = ?, t_last = ?, t_mem = ?,
                review_count = review_count + ?
            WHERE card_id = ?""",
-        (weight, v_mem, t_last, int(reviewed), card_id)
+        (weight, v_mem, t_last, t_last if t_mem is None else t_mem, int(reviewed), card_id)
     )
     conn.commit()
 

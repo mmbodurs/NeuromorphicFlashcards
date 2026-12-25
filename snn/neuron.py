@@ -25,9 +25,10 @@ class LIFNeuron:
     """
 
     THETA = 1.0          # Firing threshold (normalized)
-    TAU_M_HOURS = 24.0   # Membrane time constant: potential halves every ~24h
+    TAU_M_HOURS = 24.0   # Time to decay to 1/e of the initial potential.
 
-    def __init__(self, weight: float = 0.1, v_mem: float = 0.0, t_last: float | None = None):
+    def __init__(self, weight: float = 0.1, v_mem: float = 0.0, t_last: float | None = None,
+                 *, t_mem: float | None = None):
         """
         Args:
             weight:  Initial synaptic weight (memory strength). New cards start weak.
@@ -38,6 +39,7 @@ class LIFNeuron:
         self.w = float(weight)
         self.V = float(v_mem)
         self.t_last = t_last if t_last is not None else time.time()
+        self.t_mem = self.t_last if t_mem is None else t_mem
 
     # ------------------------------------------------------------------
     # Membrane dynamics
@@ -48,7 +50,8 @@ class LIFNeuron:
         Apply exponential leak to the membrane potential based on elapsed
         time since the last update. Returns the decayed potential.
 
-        V(t) = V(t_last) * exp(-(t - t_last) / tau)
+        V(t) = V(t_mem) * exp(-(t - t_mem) / tau), tau = 86400 seconds.
+        Advance the membrane clock without rescheduling the card.
 
         Args:
             t_now: Current timestamp (seconds). Defaults to time.time().
@@ -56,9 +59,12 @@ class LIFNeuron:
         if t_now is None:
             t_now = time.time()
 
-        elapsed_hours = (t_now - self.t_last) / 3600.0
+        if not math.isfinite(t_now) or t_now < self.t_mem:
+            raise ValueError("Membrane events need finite, nondecreasing timestamps")
+        elapsed_hours = (t_now - self.t_mem) / 3600.0
         decay = math.exp(-elapsed_hours / self.TAU_M_HOURS)
         self.V *= decay
+        self.t_mem = t_now
         return self.V
 
     def integrate(self, input_current: float) -> float:
@@ -135,11 +141,14 @@ class LIFNeuron:
     # ------------------------------------------------------------------
 
     def to_dict(self) -> dict:
-        return {"w": self.w, "V": self.V, "t_last": self.t_last}
+        state = {"w": self.w, "V": self.V, "t_last": self.t_last}
+        if self.t_mem != self.t_last:
+            state["t_mem"] = self.t_mem
+        return state
 
     @classmethod
     def from_dict(cls, d: dict) -> "LIFNeuron":
-        return cls(weight=d["w"], v_mem=d["V"], t_last=d["t_last"])
+        return cls(weight=d["w"], v_mem=d["V"], t_last=d["t_last"], t_mem=d.get("t_mem"))
 
     def __repr__(self) -> str:
         interval_h = self.next_interval_hours()

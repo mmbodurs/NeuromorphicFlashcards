@@ -43,8 +43,10 @@ class CardScheduler:
         v_mem: float = 0.0,
         t_last: float | None = None,
         stdp_config: STDPConfig | None = None,
+        *,
+        t_mem: float | None = None,
     ):
-        self.neuron = LIFNeuron(weight=weight, v_mem=v_mem, t_last=t_last)
+        self.neuron = LIFNeuron(weight=weight, v_mem=v_mem, t_last=t_last, t_mem=t_mem)
         self.stdp_config = stdp_config or STDPConfig()
 
     # ------------------------------------------------------------------
@@ -65,16 +67,17 @@ class CardScheduler:
         if t_now is None:
             t_now = time.time()
 
-        # 1. Apply membrane leak (time since last review)
+        w_before = self.neuron.w
+        w_after = apply_stdp(w_before, rating, self.stdp_config)
+
+        # 1. Apply membrane leak since the last input
         self.neuron.leak(t_now)
 
         # 2. Integrate the review stimulus (pre-synaptic spike)
         self.neuron.integrate(input_current=1.0)
 
         # 3. Apply STDP weight update based on recall rating
-        w_before = self.neuron.w
-        self.neuron.w = apply_stdp(w_before, rating, self.stdp_config)
-        w_after = self.neuron.w
+        self.neuron.w = w_after
 
         # 4. Record spike time and reset membrane potential
         self.neuron.t_last = t_now
@@ -109,8 +112,8 @@ class CardScheduler:
                              IMPORTANT: STDP weight is NOT changed — the user didn't
                              consciously review this card.
 
-        2. V_A_new < 1.0   → sub-threshold priming → V is stored, slowing future
-                             decay (A's next due date is pushed back slightly).
+        2. V_A_new < 1.0   → retain the potential and its timestamp.
+                             The due date still uses the last firing time.
 
         Returns:
             True if the card fired spontaneously (its scheduled review can be skipped).
@@ -179,5 +182,6 @@ class CardScheduler:
             weight=d["w"],
             v_mem=d["V"],
             t_last=d["t_last"],
+            t_mem=d.get("t_mem"),
             stdp_config=stdp_config,
         )
