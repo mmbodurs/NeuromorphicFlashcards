@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 import numpy as np
 from fsrs import Card, Rating, Scheduler
 
-from snn.dual_trace import advance, predict, schedule
+from snn.dual_trace import DEFAULT, advance, predict, schedule
 from snn.neuron import INTERVAL_SCALE, MIN_INTERVAL_HOURS
 from snn.stdp import STDPConfig, stdp_delta_w, weight_after_delta
 
@@ -15,18 +15,20 @@ EPOCH = datetime(2020, 1, 1, tzinfo=timezone.utc)
 class DualTrace:
     name = "Dual trace"
 
-    def __init__(self, cards):
+    def __init__(self, cards, params=DEFAULT):
+        self.params = params
         self.fast, self.slow, self.voltage, self.last = np.zeros((4, cards))
 
     def predict(self, ids, now):
-        return predict(self.fast[ids], self.slow[ids], now-self.last[ids])
+        return predict(self.fast[ids], self.slow[ids], now-self.last[ids], self.params)
 
     def update(self, ids, now, grades):
         result = advance(self.fast[ids], self.slow[ids], self.voltage[ids],
-                         now-self.last[ids], grades)
+                         now-self.last[ids], grades, self.params)
+        interval, _ = schedule(result.fast, result.slow, self.params)
         self.fast[ids], self.slow[ids] = result.fast, result.slow
         self.voltage[ids], self.last[ids] = result.voltage, now
-        return schedule(result.fast, result.slow)[0]
+        return interval
 
 
 class SM2:

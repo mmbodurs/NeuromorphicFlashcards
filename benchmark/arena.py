@@ -9,7 +9,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .policies import POLICIES, SM2
+from .policies import POLICIES, DualTrace, SM2
 
 
 def _observations(outcomes, probabilities):
@@ -176,13 +176,43 @@ def _replay(cards, events, seed):
     return results
 
 
+@dataclass
+class _TraceAudit:
+    """Count realized intervals by their preceding grade and scheduling boundary."""
+    minimum: int = 0
+    maximum: int = 0
+    short: int = 0
+    after_lapse: int = 0
+    recalled: int = 0
+    forecast: float = 0
+
+    def record(self, model, ids, now, intervals, previous, grades):
+        self.minimum += int(np.count_nonzero(intervals == model.params.min_days))
+        self.maximum += int(np.count_nonzero(intervals == model.params.max_days))
+        self.short += int(np.count_nonzero(intervals < 1))
+        self.after_lapse += int(np.count_nonzero(previous == 1))
+        self.recalled += int(np.count_nonzero(grades > 1))
+        self.forecast += float(model.predict(ids, now).sum())
+
+    def summary(self, count):
+        return {
+            "minimum": self.minimum, "maximum": self.maximum,
+            "interior": count - self.minimum - self.maximum,
+            "under_one_day": self.short, "after_lapse": self.after_lapse,
+            "review_recall": self.recalled / count if count else None,
+            "mean_forecast": self.forecast / count if count else None,
+        }
+
+
 def _workload(policy, cards, days, seed):
     model = policy(cards)
     students = Students(cards, seed)
     rng = np.random.default_rng([seed, 2])
     ids = np.arange(cards)
     now = np.zeros(cards)
-    interval = model.update(ids, now, np.full(cards, 3))
+    previous = np.full(cards, 3)
+    interval = model.update(ids, now, previous)
+    audit = _TraceAudit() if isinstance(model, DualTrace) else None
     reviews = np.zeros(cards, dtype=int)
     probe_sum = np.zeros(cards)
     while ids.size:
@@ -194,13 +224,20 @@ def _workload(policy, cards, days, seed):
             # Draw for the whole cohort so dropping other cards cannot change
             # a given card's draw at its nth review across different schedules.
             grades = students.review(ids, now, rng.random(cards)[ids], rng.random(cards)[ids])
+            if audit is not None:
+                audit.record(model, ids, now, interval[active], previous[active], grades)
+                previous = grades
             interval = model.update(ids, now, grades)
             reviews[ids] += 1
     retention = float(probe_sum.mean() / days)
     profiles = [{"profile": name, "cards": int(mask.sum()), "reviews": int(reviews[mask].sum()),
                  "retention": float(probe_sum[mask].mean()/days)} for name, mask in students.groups()]
-    return {"reviews": int(reviews.sum()), "reviews_per_card": float(reviews.mean()),
-            "retention": retention, "met_target": retention >= 0.9, "profiles": profiles}
+    total = int(reviews.sum())
+    result = {"reviews": total, "reviews_per_card": float(reviews.mean()),
+              "retention": retention, "met_target": retention >= 0.9, "profiles": profiles}
+    if audit is not None:
+        result["intervals"] = audit.summary(total)
+    return result
 
 
 def evaluate(cards=1000, events=20, days=180, seed=421):
