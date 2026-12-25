@@ -18,6 +18,10 @@ import math
 import time
 
 
+MIN_INTERVAL_HOURS = 4.0
+INTERVAL_SCALE = math.log(720.0 / MIN_INTERVAL_HOURS)
+
+
 class LIFNeuron:
     """
     A single Leaky Integrate-and-Fire neuron representing one flashcard's
@@ -122,9 +126,7 @@ class LIFNeuron:
             w=0.5  → ~48 h  (2 days — solid recall)
             w=1.0  → ~720 h (30 days — long-term memory)
         """
-        min_h = 4.0
-        scale = math.log(720.0 / min_h)   # ≈ 5.19
-        return min_h * math.exp(self.w * scale)
+        return MIN_INTERVAL_HOURS * math.exp(self.w * INTERVAL_SCALE)
 
     def next_review_timestamp(self) -> float:
         """Returns the Unix timestamp when this card should next be reviewed."""

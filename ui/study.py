@@ -13,7 +13,7 @@ Lateral excitatory synapses:
 import time
 import streamlit as st
 from db.models import (
-    get_connection, initialize_db, list_decks, get_due_cards,
+    get_connection, initialize_db, list_decks, get_due_cards, get_next_due_timestamp,
     get_snn_state, update_snn_state, log_review,
     get_cards_primed_by, get_link_refs,
 )
@@ -378,13 +378,9 @@ def _show_stdp_preview(scheduler: CardScheduler):
 
 def _show_next_due(conn, deck_id: int):
     """Show when the next card is due."""
-    row = conn.execute("""
-        SELECT MIN(s.t_last + (4.0 * exp(s.weight * 5.19)) * 3600) as next_ts
-        FROM snn_state s JOIN cards c ON c.id = s.card_id
-        WHERE c.deck_id = ? AND c.is_active = 1
-    """, (deck_id,)).fetchone()
-    if row and row["next_ts"]:
-        delta_h = (row["next_ts"] - time.time()) / 3600
+    due = get_next_due_timestamp(conn, deck_id)
+    if due is not None:
+        delta_h = (due - time.time()) / 3600
         if delta_h < 1:
             st.caption(f"Next card due in {int(delta_h * 60)} minutes.")
         elif delta_h < 24:

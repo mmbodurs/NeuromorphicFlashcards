@@ -11,12 +11,15 @@ All timestamps are Unix seconds (float).
 """
 
 import re
+import math
 import sqlite3
 import time
 from pathlib import Path
 from typing import Optional
+from snn.neuron import INTERVAL_SCALE, MIN_INTERVAL_HOURS
 
 DB_PATH = Path.home() / ".neuromorphic_flashcards" / "cards.db"
+_DUE_SQL = "s.t_last + (? * exp(s.weight * ?)) * 3600"
 
 
 def get_connection(db_path: Path | None = None) -> sqlite3.Connection:
@@ -25,6 +28,8 @@ def get_connection(db_path: Path | None = None) -> sqlite3.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(path))
     conn.row_factory = sqlite3.Row
+    # Some SQLite builds omit the optional math functions.
+    conn.create_function("exp", 1, math.exp, deterministic=True)
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")
     return conn
@@ -191,17 +196,26 @@ def get_due_cards(conn: sqlite3.Connection, deck_id: int, t_now: float | None = 
     """Return all active cards in a deck that are due for review."""
     if t_now is None:
         t_now = time.time()
-    return conn.execute("""
+    return conn.execute(f"""
         SELECT c.*, s.weight, s.v_mem, s.t_last, s.review_count
         FROM cards c
         JOIN snn_state s ON s.card_id = c.id
         WHERE c.deck_id = ? AND c.is_active = 1
           AND (
             s.review_count = 0
-            OR (s.t_last + (4.0 * exp(s.weight * 5.19)) * 3600) <= ?
+            OR ({_DUE_SQL}) <= ?
           )
         ORDER BY s.weight ASC, s.t_last ASC
-    """, (deck_id, t_now)).fetchall()
+    """, (deck_id, MIN_INTERVAL_HOURS, INTERVAL_SCALE, t_now)).fetchall()
+
+
+def get_next_due_timestamp(conn: sqlite3.Connection, deck_id: int) -> float | None:
+    """Earliest scheduled Unix second among active cards, or None for an empty deck."""
+    return conn.execute(f"""
+        SELECT MIN({_DUE_SQL})
+        FROM snn_state s JOIN cards c ON c.id = s.card_id
+        WHERE c.deck_id = ? AND c.is_active = 1
+    """, (MIN_INTERVAL_HOURS, INTERVAL_SCALE, deck_id)).fetchone()[0]
 
 
 # ------------------------------------------------------------------
