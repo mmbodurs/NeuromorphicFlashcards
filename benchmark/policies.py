@@ -71,9 +71,16 @@ class AdaptiveTrace(DualTrace):
     growth = 0.06
     shrink = 0.8
     ceiling_days = 300
+    initial = Parameters(tau_slow=100, alpha=0.2, eta_slow=0.55, retained=0.75)
 
-    def __init__(self, cards):
-        super().__init__(cards, Parameters(tau_slow=100, alpha=0.2, eta_slow=0.55, retained=0.75))
+    def __init__(self, cards, params=initial, *, growth=growth, shrink=shrink,
+                 ceiling_days=ceiling_days):
+        if not (0 < growth < np.inf and 0 < shrink < 1 and params.tau_slow < ceiling_days < np.inf):
+            raise ValueError("Invalid adaptation parameters")
+        super().__init__(cards, params)
+        self.growth = growth
+        self.shrink = shrink
+        self.ceiling_days = ceiling_days
 
     def parameters(self):
         return dict(super().parameters(), growth=self.growth, shrink=self.shrink,
