@@ -5,17 +5,51 @@ per-card random draws by exposure number. No user database is accessed.
 Initial presentations are excluded from both scores and review counts.
 """
 
+from dataclasses import dataclass
+
 import numpy as np
 
-from .policies import POLICIES
+from .policies import POLICIES, SM2
 
 
 def scores(outcomes, probabilities):
     """Mean Bernoulli log-loss (nats) and RMSE; only the log is clipped."""
-    y, p = np.asarray(outcomes), np.asarray(probabilities)
+    y, p = np.asarray(outcomes), np.asarray(probabilities, dtype=float)
+    if y.size == 0 or y.shape != p.shape or not np.all(np.isin(y, [0, 1])):
+        raise ValueError("Expected matching nonempty binary outcomes and predictions")
+    if not np.all(np.isfinite(p) & (p >= 0) & (p <= 1)):
+        raise ValueError("Probabilities must be finite and in [0, 1]")
     clipped = np.clip(p, 1e-12, 1 - 1e-12)
     return (float(-np.mean(y*np.log(clipped) + (1-y)*np.log1p(-clipped))),
             float(np.sqrt(np.mean((p-y)**2))))
+
+
+_RATIO_EDGES = (0.25, 0.5, 1., 2., 4.)
+
+
+@dataclass(frozen=True)
+class SM2Calibration:
+    rates: tuple
+
+    def predict(self, ratios):
+        """Estimate recall from elapsed days / previous SM-2 interval."""
+        return np.take(self.rates, np.searchsorted(_RATIO_EDGES, ratios, side="right"))
+
+
+def fit_sm2_calibration(ratios, outcomes):
+    """Fit fixed-bin recall rates to the initial time block only.
+    Each bin has two pseudo-observations centered on the smoothed cohort rate.
+    Empty bins therefore return the cohort rate, including for unseen ratios.
+    """
+    ratios, outcomes = np.asarray(ratios), np.asarray(outcomes)
+    if (ratios.shape != outcomes.shape or not ratios.size or not np.isfinite(ratios).all()
+            or np.any(ratios < 0) or not np.all(np.isin(outcomes, [0, 1]))):
+        raise ValueError("Expected matching nonnegative interval ratios and binary outcomes")
+    indices = np.searchsorted(_RATIO_EDGES, ratios.ravel(), side="right")
+    counts = np.bincount(indices, minlength=len(_RATIO_EDGES)+1)
+    totals = np.bincount(indices, weights=outcomes.ravel(), minlength=len(counts))
+    prior = (outcomes.sum()+1) / (outcomes.size+2)
+    return SM2Calibration(tuple((totals + 2*prior) / (counts+2)))
 
 
 def student_probability(elapsed, half_life, lapse):
@@ -66,10 +100,14 @@ def _replay(cards, events, seed):
     models = [policy(cards) for policy in POLICIES]
     predictions = {m.name: [] for m in models if hasattr(m, "predict")}
     outcomes = []
+    sm2 = next(model for model in models if isinstance(model, SM2))
+    ratios = []
     now = np.zeros(cards)
     for index in range(events):
         if index:
-            now += rng.uniform(0.25, 12)  # Common calendar, independent of all policies
+            elapsed = rng.uniform(0.25, 12)  # Common calendar, independent of all policies
+            ratios.append(elapsed / sm2.interval)
+            now += elapsed
             for model in models:
                 if model.name in predictions:
                     predictions[model.name].append(model.predict(ids, now))
@@ -83,6 +121,8 @@ def _replay(cards, events, seed):
     # Entire time blocks stay together. Defaults give 12/4/4 rounds,
     # including the unscored first presentation in the initial block.
     holdout = max(1, events // 5)
+    train = slice(None, -2*holdout)
+    calibration = fit_sm2_calibration(ratios[train], outcomes[train])
     results = {}
     for model in models:
         row = {"model": model.name, "test_events": holdout*cards, "validation_events": holdout*cards}
@@ -91,6 +131,11 @@ def _replay(cards, events, seed):
             if model.name in predictions:
                 loss, rmse = scores(np.asarray(outcomes[part]), predictions[model.name][part])
             row.update({label+"log_loss": loss, label+"rmse": rmse})
+            if model is sm2:
+                fitted = row.setdefault("calibration", {"model": "SM-2 + fitted recall",
+                                        "training_events": len(outcomes[train])*cards})
+                loss, rmse = scores(outcomes[part], calibration.predict(ratios[part]))
+                fitted.update({label+"log_loss": loss, label+"rmse": rmse})
         results[model.name] = row
     return results
 

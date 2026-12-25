@@ -45,6 +45,9 @@ def main(argv=None):
               f"{row['retention']:13.1%} {met:>7}")
     print("Errors use the chronological test block. -- indicates no native recall probability.")
     print("Daily recall is mean pre-review probe probability. Initial presentations are excluded.")
+    fitted = next(row["calibration"] for row in results if "calibration" in row)
+    print(f"{fitted['model']} (same schedule): test log-loss {fitted['log_loss']:.4f}, "
+          f"RMSE {fitted['rmse']:.4f}; fitted on {fitted['training_events']} earlier events.")
 
 
 if __name__ == "__main__":
