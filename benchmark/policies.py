@@ -6,7 +6,8 @@ import numpy as np
 from fsrs import Card, Rating, Scheduler
 
 from snn.dual_trace import advance, predict, schedule
-from snn.scheduler import CardScheduler
+from snn.neuron import INTERVAL_SCALE, MIN_INTERVAL_HOURS
+from snn.stdp import STDPConfig, stdp_delta_w, weight_after_delta
 
 EPOCH = datetime(2020, 1, 1, tzinfo=timezone.utc)
 
@@ -74,18 +75,25 @@ class FSRS:
 
 
 class Legacy:
+    """Direct reviews reset V every time, so only the weight affects intervals."""
     name = "Legacy SNN"
 
     def __init__(self, cards):
-        self.cards = [CardScheduler(t_last=0) for _ in range(cards)]
+        self.weight = np.full(cards, 0.05)
+        self.config = STDPConfig()
+        self.deltas = [stdp_delta_w(r, self.config) for r in range(1, 5)]
 
     def update(self, ids, now, grades):
-        intervals = np.empty(len(ids))
-        for j, (i, t, grade) in enumerate(zip(ids, now, grades)):
-            model = self.cards[i]
-            model.review(int(grade), t_now=t * 86400)
-            intervals[j] = model.neuron.next_interval_hours() / 24
-        return intervals
+        grades = np.asarray(grades)
+        if grades.dtype.kind not in "iu" or not np.all((grades >= 1) & (grades <= 4)):
+            raise ValueError("Expected integer grades 1 through 4")
+        weight = self.weight[ids]
+        for grade, delta in enumerate(self.deltas, start=1):
+            mask = grades == grade
+            weight[mask] = weight_after_delta(weight[mask], delta, self.config)
+        weight = np.clip(weight, self.config.w_min, self.config.w_max)
+        self.weight[ids] = weight
+        return MIN_INTERVAL_HOURS * np.exp(weight * INTERVAL_SCALE) / 24
 
 
 POLICIES = (DualTrace, SM2, FSRS, Legacy)

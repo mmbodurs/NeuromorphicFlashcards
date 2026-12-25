@@ -80,6 +80,16 @@ def stdp_delta_w(rating: int, config: STDPConfig | None = None) -> float:
     return dw
 
 
+def weight_after_delta(weight, delta: float, config: STDPConfig):
+    """Unclipped update for a scalar or an array sharing one timing delta.
+
+    Positive delta acts on remaining headroom; negative delta acts on the
+    distance from the lower bound. Weights and increments are dimensionless.
+    """
+    distance = config.w_max - weight if delta > 0 else weight - config.w_min
+    return weight + delta * distance
+
+
 def apply_stdp(w_current: float, rating: int, config: STDPConfig | None = None) -> float:
     """
     Apply STDP update and return the new clamped weight.
@@ -101,14 +111,7 @@ def apply_stdp(w_current: float, rating: int, config: STDPConfig | None = None) 
 
     dw = stdp_delta_w(rating, config)
 
-    if dw > 0:
-        # Weight-dependent potentiation
-        dw_effective = dw * (config.w_max - w_current)
-    else:
-        # Weight-dependent depression
-        dw_effective = dw * (w_current - config.w_min)
-
-    new_w = w_current + dw_effective
+    new_w = weight_after_delta(w_current, dw, config)
     return max(config.w_min, min(config.w_max, new_w))
 
 
