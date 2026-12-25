@@ -3,37 +3,44 @@
 import numpy as np
 from matplotlib.figure import Figure
 
-from snn.dual_trace import DEFAULT, advance
+from .policies import DualTrace
 
 
-def trajectory(times, ratings):
-    """Return day, fast, slow, V samples; duplicate times show impulses and resets."""
-    times = np.asarray(times, dtype=float)
+def trajectory(times, ratings, *, policy=DualTrace):
+    """Sample day, fast, slow and V. Use model due times when times is None."""
     ratings = np.asarray(ratings)
-    if (times.ndim != 1 or not times.size or times.shape != ratings.shape
-            or not np.isfinite(times).all() or np.any(times < 0) or np.any(np.diff(times) < 0)):
-        raise ValueError("Supply one grade per finite, nondecreasing, nonnegative day")
+    if ratings.ndim != 1 or not ratings.size:
+        raise ValueError("Supply a nonempty list of grades")
+    if times is not None:
+        times = np.asarray(times, dtype=float)
+        if (times.shape != ratings.shape or not np.isfinite(times).all()
+                or np.any(times < 0) or np.any(np.diff(times) < 0)):
+            raise ValueError("Supply one grade per finite, nondecreasing, nonnegative day")
+    model = policy(1)
     fast = slow = voltage = 0.
-    previous = times[0]
+    previous = times[0] if times is not None else 0.
+    due = previous
     points = [(previous, fast, slow, voltage)]
-    for now, grade in zip(times, ratings):
+    for index, grade in enumerate(ratings):
+        now = times[index] if times is not None else due
         elapsed = now - previous
         if elapsed:
             for dt in np.linspace(0, elapsed, 65)[1:]:
-                points.append((previous+dt, fast*np.exp(-dt/DEFAULT.tau_fast),
-                               slow*np.exp(-dt/DEFAULT.tau_slow), voltage*np.exp(-dt/DEFAULT.tau_mem)))
-        result = advance(fast, slow, voltage, elapsed, grade)
-        fast, slow, voltage = result.fast, result.slow, result.voltage
-        points.append((now, fast, slow, result.peak))
-        if result.fired:
+                points.append((previous+dt, fast*np.exp(-dt/model.params.tau_fast),
+                               slow*np.exp(-dt/model.slow_days[0]), voltage*np.exp(-dt/model.params.tau_mem)))
+        interval, result = model.review([0], [now], [grade])
+        fast, slow, voltage = result.fast[0], result.slow[0], result.voltage[0]
+        points.append((now, fast, slow, result.peak[0]))
+        if result.fired[0]:
             points.append((now, fast, slow, voltage))
         previous = now
+        due = now + interval[0]
     return np.asarray(points).T
 
 
-def draw(times, ratings):
+def draw(times, ratings, *, policy=DualTrace):
     """Plot evoked membrane potential and fast/slow synaptic weights in days."""
-    days, fast, slow, voltage = trajectory(times, ratings)
+    days, fast, slow, voltage = trajectory(times, ratings, policy=policy)
     fig = Figure(figsize=(9, 5), layout="constrained")
     membrane, weights = fig.subplots(2, 1, sharex=True)
     membrane.plot(days, voltage, color="#335d91", linewidth=2)
@@ -46,5 +53,5 @@ def draw(times, ratings):
     weights.legend(loc="upper right", ncol=2)
     for ax in (membrane, weights):
         ax.grid(axis="y", alpha=0.2)
-    fig.suptitle("Memory response to direct reviews", x=0.08, ha="left")
+    fig.suptitle(f"{policy.name} | Memory response to direct reviews", x=0.08, ha="left")
     return fig

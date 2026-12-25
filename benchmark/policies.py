@@ -33,6 +33,11 @@ class DualTrace:
         return tau
 
     def update(self, ids, now, grades):
+        interval, _ = self.review(ids, now, grades)
+        return interval
+
+    def review(self, ids, now, grades):
+        """Return both planned delays in days and the full LIF response for plotting."""
         elapsed = now - self.last[ids]
         tau = self.slow_days[ids]
         result = advance(self.fast[ids], self.slow[ids], self.voltage[ids],
@@ -44,7 +49,7 @@ class DualTrace:
         self.voltage[ids], self.last[ids] = result.voltage, now
         self.slow_days[ids] = next_tau
         self.introduced[ids] = True
-        return interval
+        return interval, result
 
 
 class ConsolidatedTrace(DualTrace):

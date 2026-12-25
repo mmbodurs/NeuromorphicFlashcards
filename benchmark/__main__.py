@@ -21,16 +21,21 @@ def main(argv=None):
                        help="Also evaluate experimental two-trace schedules at the same 90%% target")
     trial.add_argument("--json", action="store_true", help="Include validation, calibration bins and profile results")
     plot = commands.add_parser("plot", help="Save membrane and synaptic weight curves")
-    plot.add_argument("--times", default="0,0.15,0.3,0.45,1,2,4,7,10", help="Review days, comma-separated")
+    plot.add_argument("--model", choices=("original", "consolidated", "adaptive"), default="original")
+    calendar = plot.add_mutually_exclusive_group()
+    calendar.add_argument("--times", default="0,0.15,0.3,0.45,1,2,4,7,10", help="Review days, comma-separated")
+    calendar.add_argument("--scheduled", action="store_true", help="Follow the selected model's due dates")
     plot.add_argument("--ratings", default="3,3,4,3,3,2,1,3,4", help="One grade (1-4) per time")
     plot.add_argument("--output", required=True, type=Path, help="Output image path, e.g. trace.png")
     args = parser.parse_args(argv)
     try:
         if args.command == "plot":
             from .chart import draw
-            times = [float(t) for t in args.times.split(",")]
+            from .policies import DualTrace, ConsolidatedTrace, AdaptiveTrace
+            models = {"original": DualTrace, "consolidated": ConsolidatedTrace, "adaptive": AdaptiveTrace}
+            times = None if args.scheduled else [float(t) for t in args.times.split(",")]
             ratings = [int(r) for r in args.ratings.split(",")]
-            figure = draw(times, ratings)
+            figure = draw(times, ratings, policy=models[args.model])
             output = args.output if args.output.suffix else args.output.with_suffix(".png")
             figure.savefig(output, dpi=150)
             print(output.resolve())

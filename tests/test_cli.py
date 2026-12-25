@@ -7,6 +7,7 @@ import pytest
 
 from benchmark.chart import trajectory, draw
 from benchmark.__main__ import main
+from benchmark.policies import AdaptiveTrace, ConsolidatedTrace
 
 
 def test_trajectory_separates_leak_injection_and_spike_reset():
@@ -53,3 +54,27 @@ def test_extensionless_plot_reports_actual_output(tmp_path, capsys):
     main(["plot", "--output", str(tmp_path / "result")])
     assert capsys.readouterr().out.strip() == str(tmp_path / "result.png")
     assert (tmp_path / "result.png").is_file()
+
+
+@pytest.mark.parametrize("policy", [ConsolidatedTrace, AdaptiveTrace])
+def test_weight_curves_follow_the_selected_schedule(policy):
+    grades = [3, 3, 2, 4, 4, 1, 3, 3]
+    days, fast, slow, _ = trajectory(None, grades, policy=policy)
+    reference = policy(1)
+    now = np.zeros(1)
+    for grade in grades:
+        interval = reference.update([0], now, [grade])
+        index = np.flatnonzero(np.isclose(days, now[0], rtol=0, atol=1e-9))[-1]
+        assert fast[index] == pytest.approx(reference.fast[0])
+        assert slow[index] == pytest.approx(reference.slow[0])
+        now += interval
+    assert days[-1] == pytest.approx(now[0]-interval[0])
+
+
+def test_cli_scheduled_adaptive_plot_and_mutually_exclusive_times(tmp_path):
+    args = ["plot", "--model", "adaptive", "--scheduled", "--ratings", "3,4,2,1",
+            "--output", str(tmp_path / "adaptive.png")]
+    main(args)
+    assert (tmp_path / "adaptive.png").is_file()
+    with pytest.raises(SystemExit, match="2"):
+        main([*args, "--times", "0,1,2,3"])
