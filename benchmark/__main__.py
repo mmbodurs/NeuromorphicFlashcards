@@ -13,6 +13,10 @@ def main(argv=None):
     trial.add_argument("--events", type=int, default=20, help="Common replay rounds including introduction")
     trial.add_argument("--days", type=int, default=180, help="Independent workload horizon")
     trial.add_argument("--seed", type=int, default=421)
+    trial.add_argument("--sessions-per-day", type=int, default=0,
+                       help="Equally spaced study sessions per day (default: review exactly when due)")
+    trial.add_argument("--gain-scale", type=float, default=1.,
+                       help="Multiplier for simulated learning after successful recall (default: 1)")
     trial.add_argument("--compare-traces", action="store_true",
                        help="Also evaluate experimental two-trace schedules at the same 90%% target")
     trial.add_argument("--json", action="store_true", help="Include validation, calibration bins and profile results")
@@ -35,6 +39,10 @@ def main(argv=None):
         settings = dict(cards=args.cards, events=args.events, days=args.days, seed=args.seed)
         if args.compare_traces:
             settings["compare_traces"] = True
+        if args.sessions_per_day:
+            settings["sessions_per_day"] = args.sessions_per_day
+        if args.gain_scale != 1:
+            settings["gain_scale"] = args.gain_scale
         results = evaluate(**settings)
     except (ValueError, OSError) as error:
         parser.error(str(error))
@@ -42,6 +50,7 @@ def main(argv=None):
         print(json.dumps(dict(settings=settings, results=results), indent=2, allow_nan=False))
         return
     print(f"{args.cards} cards | {args.events} replay rounds | {args.days} workload days | seed {args.seed}")
+    print(f"Sessions/day: {args.sessions_per_day or 'as due'} | learning gain multiplier: {args.gain_scale:g}")
     print(f"{'Model':<16} {'Log-loss':>9} {'RMSE':>8} {'Reviews/card':>13} {'Daily recall':>13} {'>=90%':>7}")
     for row in results:
         loss, rmse = ["--" if row[k] is None else f"{row[k]:.4f}" for k in ("log_loss", "rmse")]

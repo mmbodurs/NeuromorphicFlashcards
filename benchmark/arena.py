@@ -94,12 +94,12 @@ class Students:
     retains 60% of the half-life, with the initial half-life as the floor.
     These are simulation assumptions, fixed before scoring.
     """
-    def __init__(self, cards, seed):
+    def __init__(self, cards, seed, gain_scale=1.0):
         rng = np.random.default_rng(seed)
         group = rng.integers(0, 3, cards)
         self.group = group
         self.initial = np.take([3., 7., 14.], group) * rng.lognormal(0, 0.25, cards)
-        self.gain = np.take([2., 4., 8.], group)
+        self.gain = np.take([2., 4., 8.], group) * gain_scale
         self.lapse = np.take([0.05, 0.025, 0.01], group)
         self.half = self.initial.copy()
         self.last = np.zeros(cards)
@@ -121,10 +121,10 @@ class Students:
         return np.where(success, np.select([quality < 0.2, quality < 0.8], [2, 3], default=4), 1)
 
 
-def _replay(cards, events, seed, policies=POLICIES):
+def _replay(cards, events, seed, policies=POLICIES, gain_scale=1.0):
     rng = np.random.default_rng([seed, 1])
     ids = np.arange(cards)
-    students = Students(cards, seed)
+    students = Students(cards, seed, gain_scale)
     models = [policy(cards) for policy in policies]
     predictions = {m.name: [] for m in models if hasattr(m, "predict")}
     outcomes = []
@@ -191,7 +191,7 @@ class _TraceAudit:
     def record(self, model, ids, now, intervals, previous, grades):
         self.minimum += int(np.count_nonzero(intervals == model.params.min_days))
         self.maximum += int(np.count_nonzero(intervals == model.params.max_days))
-        self.short += int(np.count_nonzero(intervals < 1))
+        self.short += int(np.count_nonzero(now - model.last[ids] < 1 - 1e-12))
         self.after_lapse += int(np.count_nonzero(previous == 1))
         self.recalled += int(np.count_nonzero(grades > 1))
         self.forecast += float(model.predict(ids, now).sum())
@@ -206,9 +206,14 @@ class _TraceAudit:
         }
 
 
-def _workload(policy, cards, days, seed):
+def _workload(policy, cards, days, seed, *, sessions_per_day=0, gain_scale=1.0):
+    """Review immediately when due (0) or at the next equally spaced session.
+
+    Round the delay up in session units, keeping the calendar on its grid.
+    Planned limits and realized sub-day reviews are counted separately.
+    """
     model = policy(cards)
-    students = Students(cards, seed)
+    students = Students(cards, seed, gain_scale)
     rng = np.random.default_rng([seed, 2])
     ids = np.arange(cards)
     now = np.zeros(cards)
@@ -217,10 +222,17 @@ def _workload(policy, cards, days, seed):
     audit = _TraceAudit() if isinstance(model, DualTrace) else None
     reviews = np.zeros(cards, dtype=int)
     probe_sum = np.zeros(cards)
+    delay_days = 0.
     while ids.size:
-        due = now + interval
+        planned = now + interval
+        if sessions_per_day:
+            slots = np.ceil(interval * sessions_per_day)
+            due = (np.rint(now * sessions_per_day) + slots) / sessions_per_day
+        else:
+            due = planned
         probe_sum[ids] += daily_sum(now, np.minimum(due, days), students.half[ids], students.lapse[ids])
         active = due <= days
+        delay_days += float(np.maximum(0., due[active] - planned[active]).sum())
         ids, now = ids[active], due[active]
         if ids.size:
             # Draw for the whole cohort so dropping other cards cannot change
@@ -236,24 +248,33 @@ def _workload(policy, cards, days, seed):
                  "retention": float(probe_sum[mask].mean()/days)} for name, mask in students.groups()]
     total = int(reviews.sum())
     result = {"reviews": total, "reviews_per_card": float(reviews.mean()),
+              "mean_delay_hours": 24 * delay_days / total if total else None,
               "retention": retention, "met_target": retention >= 0.9, "profiles": profiles}
     if audit is not None:
         result["intervals"] = audit.summary(total)
     return result
 
 
-def evaluate(cards=1000, events=20, days=180, seed=421, *, compare_traces=False):
+def evaluate(cards=1000, events=20, days=180, seed=421, *, compare_traces=False,
+             sessions_per_day=0, gain_scale=1.0):
     """Return chronological holdout metrics and free-running daily probe results.
     Events >= 5, cards and days >= 1, seed >= 0; all counts are integers.
+    sessions_per_day=0 follows due times, 1..1440 models regular attendance.
+    Positive gain_scale multiplies success gains for all profiles in both trials.
     """
     for value, minimum in [(cards, 1), (events, 5), (days, 1), (seed, 0)]:
         if type(value) is not int or value < minimum:
             raise ValueError("Invalid trial size or seed")
+    if type(sessions_per_day) is not int or not 0 <= sessions_per_day <= 1440:
+        raise ValueError("Sessions per day must be an integer from 0 to 1440")
+    if not np.isfinite(gain_scale) or gain_scale <= 0:
+        raise ValueError("Gain scale must be positive and finite")
     policies = TRACE_COMPARISON if compare_traces else POLICIES
-    rows = _replay(cards, events, seed, policies)
+    rows = _replay(cards, events, seed, policies, gain_scale)
     for policy in policies:
         row = rows[policy.name]
-        row.update(_workload(policy, cards, days, seed))
+        row.update(_workload(policy, cards, days, seed, sessions_per_day=sessions_per_day,
+                             gain_scale=gain_scale))
         errors = row.get("calibration", row).pop("profile_errors", {})
         for profile in row["profiles"]:
             profile.update(errors.get(profile["profile"], {"test_log_loss": None, "test_rmse": None}))
