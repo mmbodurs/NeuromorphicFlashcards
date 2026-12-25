@@ -12,16 +12,36 @@ import numpy as np
 from .policies import POLICIES, SM2
 
 
-def scores(outcomes, probabilities):
-    """Mean Bernoulli log-loss (nats) and RMSE; only the log is clipped."""
+def _observations(outcomes, probabilities):
     y, p = np.asarray(outcomes), np.asarray(probabilities, dtype=float)
     if y.size == 0 or y.shape != p.shape or not np.all(np.isin(y, [0, 1])):
         raise ValueError("Expected matching nonempty binary outcomes and predictions")
     if not np.all(np.isfinite(p) & (p >= 0) & (p <= 1)):
         raise ValueError("Probabilities must be finite and in [0, 1]")
+    return y, p
+
+
+def scores(outcomes, probabilities):
+    """Mean Bernoulli log-loss (nats) and RMSE; only the log is clipped."""
+    y, p = _observations(outcomes, probabilities)
     clipped = np.clip(p, 1e-12, 1 - 1e-12)
     return (float(-np.mean(y*np.log(clipped) + (1-y)*np.log1p(-clipped))),
             float(np.sqrt(np.mean((p-y)**2))))
+
+
+def reliability_bins(outcomes, probabilities):
+    """Counts and mean predicted/observed recall in occupied 0.1-wide bins.
+    Each bin includes its lower endpoint; the last also includes P=1.
+    """
+    y, p = _observations(outcomes, probabilities)
+    indices = np.minimum((10*p).astype(int), 9)
+    bins = []
+    for index in np.unique(indices):
+        mask = indices == index
+        bins.append({"lower": float(index/10), "upper": float((index+1)/10),
+                     "count": int(mask.sum()), "predicted": float(p[mask].mean()),
+                     "observed": float(y[mask].mean())})
+    return bins
 
 
 _RATIO_EDGES = (0.25, 0.5, 1., 2., 4.)
@@ -77,11 +97,19 @@ class Students:
     def __init__(self, cards, seed):
         rng = np.random.default_rng(seed)
         group = rng.integers(0, 3, cards)
+        self.group = group
         self.initial = np.take([3., 7., 14.], group) * rng.lognormal(0, 0.25, cards)
         self.gain = np.take([2., 4., 8.], group)
         self.lapse = np.take([0.05, 0.025, 0.01], group)
         self.half = self.initial.copy()
         self.last = np.zeros(cards)
+
+    def groups(self):
+        """Yield the nonempty, disjoint cohorts in order of initial half-life."""
+        for index, name in enumerate(("Short", "Medium", "Long")):
+            mask = self.group == index
+            if mask.any():
+                yield name, mask
 
     def review(self, ids, now, draw, quality):
         elapsed = now - self.last[ids]
@@ -126,16 +154,24 @@ def _replay(cards, events, seed):
     results = {}
     for model in models:
         row = {"model": model.name, "test_events": holdout*cards, "validation_events": holdout*cards}
-        for label, part in [("validation_", slice(-2*holdout, -holdout)), ("", slice(-holdout, None))]:
-            loss = rmse = None
-            if model.name in predictions:
-                loss, rmse = scores(np.asarray(outcomes[part]), predictions[model.name][part])
-            row.update({label+"log_loss": loss, label+"rmse": rmse})
-            if model is sm2:
-                fitted = row.setdefault("calibration", {"model": "SM-2 + fitted recall",
-                                        "training_events": len(outcomes[train])*cards})
-                loss, rmse = scores(outcomes[part], calibration.predict(ratios[part]))
-                fitted.update({label+"log_loss": loss, label+"rmse": rmse})
+        row.update(log_loss=None, rmse=None, validation_log_loss=None, validation_rmse=None)
+        report = row
+        forecast = predictions.get(model.name)
+        if model is sm2:
+            report = {"model": "SM-2 + fitted recall", "training_events": len(outcomes[train])*cards}
+            row["calibration"] = report
+            forecast = calibration.predict(ratios)
+        if forecast is not None:
+            test_y = np.asarray(outcomes[-holdout:])
+            test_p = np.asarray(forecast[-holdout:])
+            validation = slice(-2*holdout, -holdout)
+            report["validation_log_loss"], report["validation_rmse"] = scores(
+                outcomes[validation], forecast[validation])
+            report["log_loss"], report["rmse"] = scores(test_y, test_p)
+            report["test_bins"] = reliability_bins(test_y, test_p)
+            for name, mask in students.groups():
+                loss, rmse = scores(test_y[:, mask], test_p[:, mask])
+                report.setdefault("profile_errors", {})[name] = {"test_log_loss": loss, "test_rmse": rmse}
         results[model.name] = row
     return results
 
@@ -147,11 +183,11 @@ def _workload(policy, cards, days, seed):
     ids = np.arange(cards)
     now = np.zeros(cards)
     interval = model.update(ids, now, np.full(cards, 3))
-    reviews = 0
-    probe_sum = 0.
+    reviews = np.zeros(cards, dtype=int)
+    probe_sum = np.zeros(cards)
     while ids.size:
         due = now + interval
-        probe_sum += np.sum(daily_sum(now, np.minimum(due, days), students.half[ids], students.lapse[ids]))
+        probe_sum[ids] += daily_sum(now, np.minimum(due, days), students.half[ids], students.lapse[ids])
         active = due <= days
         ids, now = ids[active], due[active]
         if ids.size:
@@ -159,10 +195,12 @@ def _workload(policy, cards, days, seed):
             # a given card's draw at its nth review across different schedules.
             grades = students.review(ids, now, rng.random(cards)[ids], rng.random(cards)[ids])
             interval = model.update(ids, now, grades)
-            reviews += len(ids)
-    retention = float(probe_sum / (days*cards))
-    return {"reviews": reviews, "reviews_per_card": reviews/cards, "retention": retention,
-            "met_target": retention >= 0.9}
+            reviews[ids] += 1
+    retention = float(probe_sum.mean() / days)
+    profiles = [{"profile": name, "cards": int(mask.sum()), "reviews": int(reviews[mask].sum()),
+                 "retention": float(probe_sum[mask].mean()/days)} for name, mask in students.groups()]
+    return {"reviews": int(reviews.sum()), "reviews_per_card": float(reviews.mean()),
+            "retention": retention, "met_target": retention >= 0.9, "profiles": profiles}
 
 
 def evaluate(cards=1000, events=20, days=180, seed=421):
@@ -174,5 +212,9 @@ def evaluate(cards=1000, events=20, days=180, seed=421):
             raise ValueError("Invalid trial size or seed")
     rows = _replay(cards, events, seed)
     for policy in POLICIES:
-        rows[policy.name].update(_workload(policy, cards, days, seed))
+        row = rows[policy.name]
+        row.update(_workload(policy, cards, days, seed))
+        errors = row.get("calibration", row).pop("profile_errors", {})
+        for profile in row["profiles"]:
+            profile.update(errors.get(profile["profile"], {"test_log_loss": None, "test_rmse": None}))
     return list(rows.values())

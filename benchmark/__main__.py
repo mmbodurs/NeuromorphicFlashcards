@@ -13,7 +13,7 @@ def main(argv=None):
     trial.add_argument("--events", type=int, default=20, help="Common replay rounds including introduction")
     trial.add_argument("--days", type=int, default=180, help="Independent workload horizon")
     trial.add_argument("--seed", type=int, default=421)
-    trial.add_argument("--json", action="store_true", help="Include validation results in machine-readable output")
+    trial.add_argument("--json", action="store_true", help="Include validation, calibration bins and profile results")
     plot = commands.add_parser("plot", help="Save membrane and synaptic weight curves")
     plot.add_argument("--times", default="0,0.15,0.3,0.45,1,2,4,7,10", help="Review days, comma-separated")
     plot.add_argument("--ratings", default="3,3,4,3,3,2,1,3,4", help="One grade (1-4) per time")
