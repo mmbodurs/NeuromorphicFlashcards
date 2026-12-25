@@ -5,7 +5,7 @@ per-card random draws by exposure number. No user database is accessed.
 Initial presentations are excluded from both scores and review counts.
 """
 
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -155,7 +155,7 @@ def _replay(cards, events, seed, policies=POLICIES):
     for model in models:
         row = {"model": model.name, "test_events": holdout*cards, "validation_events": holdout*cards}
         if isinstance(model, DualTrace):
-            row["parameters"] = asdict(model.params)
+            row["parameters"] = model.parameters()
         row.update(log_loss=None, rmse=None, validation_log_loss=None, validation_rmse=None)
         report = row
         forecast = predictions.get(model.name)

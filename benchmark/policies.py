@@ -1,5 +1,6 @@
 """Batch adapters. Times and returned intervals are in days from EPOCH."""
 
+from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 
 import numpy as np
@@ -18,16 +19,31 @@ class DualTrace:
     def __init__(self, cards, params=DEFAULT):
         self.params = params
         self.fast, self.slow, self.voltage, self.last = np.zeros((4, cards))
+        self.slow_days = np.full(cards, params.tau_slow, dtype=float)
+        self.introduced = np.zeros(cards, dtype=bool)
+
+    def parameters(self):
+        return asdict(self.params)
 
     def predict(self, ids, now):
-        return predict(self.fast[ids], self.slow[ids], now-self.last[ids], self.params)
+        return predict(self.fast[ids], self.slow[ids], now-self.last[ids],
+                       self.params, slow_days=self.slow_days[ids])
+
+    def _next_tau(self, tau, elapsed, grades):
+        return tau
 
     def update(self, ids, now, grades):
+        elapsed = now - self.last[ids]
+        tau = self.slow_days[ids]
         result = advance(self.fast[ids], self.slow[ids], self.voltage[ids],
-                         now-self.last[ids], grades, self.params)
-        interval, _ = schedule(result.fast, result.slow, self.params)
+                         elapsed, grades, self.params, slow_days=tau)
+        spacing = np.where(self.introduced[ids], elapsed, 0.)
+        next_tau = self._next_tau(tau, spacing, np.asarray(grades))
+        interval, _ = schedule(result.fast, result.slow, self.params, slow_days=next_tau)
         self.fast[ids], self.slow[ids] = result.fast, result.slow
         self.voltage[ids], self.last[ids] = result.voltage, now
+        self.slow_days[ids] = next_tau
+        self.introduced[ids] = True
         return interval
 
 
@@ -41,6 +57,32 @@ class ConsolidatedTrace(DualTrace):
 
     def __init__(self, cards):
         super().__init__(cards, Parameters(tau_slow=225, alpha=0.2, eta_slow=0.55, retained=0.75))
+
+
+class AdaptiveTrace(DualTrace):
+    """Vary slow decay by past answers, with the same 90% probability target.
+
+    For elapsed days d >= 0, a success multiplies tau by
+    1 + growth * min(d / tau_fast, 1). A lapse multiplies tau by shrink.
+    Bound tau between its initial value and ceiling_days. Growth is positive
+    and shrink is in (0,1). No learner attributes enter the update.
+    """
+    name = "Adaptive trace"
+    growth = 0.06
+    shrink = 0.8
+    ceiling_days = 300
+
+    def __init__(self, cards):
+        super().__init__(cards, Parameters(tau_slow=100, alpha=0.2, eta_slow=0.55, retained=0.75))
+
+    def parameters(self):
+        return dict(super().parameters(), growth=self.growth, shrink=self.shrink,
+                    ceiling_days=self.ceiling_days)
+
+    def _next_tau(self, tau, elapsed, grades):
+        spacing = np.minimum(elapsed / self.params.tau_fast, 1)
+        factor = np.where(grades > 1, 1 + self.growth * spacing, self.shrink)
+        return np.clip(tau * factor, self.params.tau_slow, self.ceiling_days)
 
 
 class SM2:
@@ -111,4 +153,4 @@ class Legacy:
 
 
 POLICIES = (DualTrace, SM2, FSRS, Legacy)
-TRACE_COMPARISON = (*POLICIES, ConsolidatedTrace)
+TRACE_COMPARISON = (*POLICIES, ConsolidatedTrace, AdaptiveTrace)
