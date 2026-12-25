@@ -266,15 +266,16 @@ def get_cards_primed_by(
     """, (deck_id, source_card_id, pattern, pattern)).fetchall()
 
 
-def get_review_history(conn: sqlite3.Connection, limit: int = 200) -> list[sqlite3.Row]:
+def get_review_history(conn: sqlite3.Connection, limit: int = 200, *, deck_id: int | None = None) -> list[sqlite3.Row]:
     return conn.execute("""
         SELECT r.*, c.front, c.deck_id, d.name as deck_name
         FROM reviews r
         JOIN cards c ON c.id = r.card_id
         JOIN decks d ON d.id = c.deck_id
-        ORDER BY r.reviewed_at DESC
+        WHERE (? IS NULL OR c.deck_id = ?)
+        ORDER BY r.reviewed_at DESC, r.id DESC
         LIMIT ?
-    """, (limit,)).fetchall()
+    """, (deck_id, deck_id, limit)).fetchall()
 
 
 def get_deck_stats(conn: sqlite3.Connection, deck_id: int) -> dict:
