@@ -25,8 +25,9 @@ def main(argv=None):
             times = [float(t) for t in args.times.split(",")]
             ratings = [int(r) for r in args.ratings.split(",")]
             figure = draw(times, ratings)
-            figure.savefig(args.output, dpi=150)
-            print(args.output.resolve())
+            output = args.output if args.output.suffix else args.output.with_suffix(".png")
+            figure.savefig(output, dpi=150)
+            print(output.resolve())
             return
         from .arena import evaluate
         settings = dict(cards=args.cards, events=args.events, days=args.days, seed=args.seed)

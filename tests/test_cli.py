@@ -47,3 +47,9 @@ def test_benchmark_json(capsys):
     report = json.loads(capsys.readouterr().out)
     assert report["settings"] == {"cards": 5, "events": 5, "days": 2, "seed": 421}
     assert len(report["results"]) == 4
+
+
+def test_extensionless_plot_reports_actual_output(tmp_path, capsys):
+    main(["plot", "--output", str(tmp_path / "result")])
+    assert capsys.readouterr().out.strip() == str(tmp_path / "result.png")
+    assert (tmp_path / "result.png").is_file()
