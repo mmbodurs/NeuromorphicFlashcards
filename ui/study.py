@@ -217,6 +217,7 @@ def _apply_lateral_priming(conn, card: dict, rating: int, deck_id: int) -> list[
             weight=target_scheduler.neuron.w,   # weight unchanged by design
             v_mem=target_scheduler.neuron.V,
             t_last=target_scheduler.neuron.t_last,
+            reviewed=False,
         )
 
         events.append({

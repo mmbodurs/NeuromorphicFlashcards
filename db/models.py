@@ -164,13 +164,15 @@ def update_snn_state(
     weight: float,
     v_mem: float,
     t_last: float,
+    *,
+    reviewed: bool = True,
 ):
     conn.execute(
         """UPDATE snn_state
            SET weight = ?, v_mem = ?, t_last = ?,
-               review_count = review_count + 1
+               review_count = review_count + ?
            WHERE card_id = ?""",
-        (weight, v_mem, t_last, card_id)
+        (weight, v_mem, t_last, int(reviewed), card_id)
     )
     conn.commit()
 
