@@ -1,0 +1,91 @@
+"""Batch adapters. Times and returned intervals are in days from EPOCH."""
+
+from datetime import datetime, timedelta, timezone
+
+import numpy as np
+from fsrs import Card, Rating, Scheduler
+
+from snn.dual_trace import advance, predict, schedule
+from snn.scheduler import CardScheduler
+
+EPOCH = datetime(2020, 1, 1, tzinfo=timezone.utc)
+
+
+class DualTrace:
+    name = "Dual trace"
+
+    def __init__(self, cards):
+        self.fast, self.slow, self.voltage, self.last = np.zeros((4, cards))
+
+    def predict(self, ids, now):
+        return predict(self.fast[ids], self.slow[ids], now-self.last[ids])
+
+    def update(self, ids, now, grades):
+        result = advance(self.fast[ids], self.slow[ids], self.voltage[ids],
+                         now-self.last[ids], grades)
+        self.fast[ids], self.slow[ids] = result.fast, result.slow
+        self.voltage[ids], self.last[ids] = result.voltage, now
+        return schedule(result.fast, result.slow)[0]
+
+
+class SM2:
+    """SM-2 inter-day schedule. Grades 1..4 map to quality 0,3,4,5.
+    Intervals (days) are 1, 6, then ceil(previous * ease); q<3 restarts
+    the sequence. Same-session drills are disabled across all policies.
+    """
+    name = "SM-2"
+
+    def __init__(self, cards):
+        self.ease = np.full(cards, 2.5)
+        self.interval = np.ones(cards)
+        self.streak = np.zeros(cards, dtype=int)
+
+    def update(self, ids, now, grades):
+        quality = np.take([0, 3, 4, 5], np.asarray(grades) - 1)
+        streak = np.where(quality >= 3, self.streak[ids] + 1, 0)
+        interval = np.select([streak <= 1, streak == 2], [1, 6],
+                             default=np.ceil(self.interval[ids] * self.ease[ids]))
+        penalty = 5 - quality
+        self.ease[ids] = np.maximum(1.3, self.ease[ids] + 0.1 - penalty*(0.08 + penalty*0.02))
+        self.streak[ids], self.interval[ids] = streak, interval
+        return interval
+
+
+class FSRS:
+    """Official Py-FSRS 6.3.0, target 90%, deterministic inter-day scheduling."""
+    name = "FSRS 6.3.0"
+
+    def __init__(self, cards):
+        self.scheduler = Scheduler(enable_fuzzing=False, learning_steps=(), relearning_steps=())
+        self.cards = [Card(card_id=i+1, due=EPOCH) for i in range(cards)]
+
+    def predict(self, ids, now):
+        return np.array([self.scheduler.get_card_retrievability(
+            self.cards[i], EPOCH + timedelta(days=float(t))) for i, t in zip(ids, now)])
+
+    def update(self, ids, now, grades):
+        intervals = np.empty(len(ids))
+        for j, (i, t, grade) in enumerate(zip(ids, now, grades)):
+            stamp = EPOCH + timedelta(days=float(t))
+            card, _ = self.scheduler.review_card(self.cards[i], Rating(grade), stamp)
+            self.cards[i] = card
+            intervals[j] = (card.due - stamp).total_seconds() / 86400
+        return intervals
+
+
+class Legacy:
+    name = "Legacy SNN"
+
+    def __init__(self, cards):
+        self.cards = [CardScheduler(t_last=0) for _ in range(cards)]
+
+    def update(self, ids, now, grades):
+        intervals = np.empty(len(ids))
+        for j, (i, t, grade) in enumerate(zip(ids, now, grades)):
+            model = self.cards[i]
+            model.review(int(grade), t_now=t * 86400)
+            intervals[j] = model.neuron.next_interval_hours() / 24
+        return intervals
+
+
+POLICIES = (DualTrace, SM2, FSRS, Legacy)

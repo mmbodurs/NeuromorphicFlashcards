@@ -1,0 +1,133 @@
+"""Common-history prediction and independent, event-driven workload trials.
+
+All policies receive the same synthetic introductions, learner profiles and
+per-card random draws by exposure number. No user database is accessed.
+Initial presentations are excluded from both scores and review counts.
+"""
+
+import numpy as np
+
+from .policies import POLICIES
+
+
+def scores(outcomes, probabilities):
+    """Mean Bernoulli log-loss (nats) and RMSE; only the log is clipped."""
+    y, p = np.asarray(outcomes), np.asarray(probabilities)
+    clipped = np.clip(p, 1e-12, 1 - 1e-12)
+    return (float(-np.mean(y*np.log(clipped) + (1-y)*np.log1p(-clipped))),
+            float(np.sqrt(np.mean((p-y)**2))))
+
+
+def student_probability(elapsed, half_life, lapse):
+    """P = (1-lapse)*2^(-elapsed/half_life), with both times in days."""
+    return (1-lapse) * np.exp2(-elapsed/half_life)
+
+
+def daily_sum(start, end, half_life, lapse):
+    """Sum expected recall on integer probe days in (start,end], before reviews.
+    The exponential curve gives a geometric series; probes never alter memory.
+    """
+    first = np.floor(start) + 1
+    count = np.floor(end) - first + 1
+    rate = -np.log(2) / half_life
+    return student_probability(first-start, half_life, lapse) * np.expm1(rate*count) / np.expm1(rate)
+
+
+class Students:
+    """Three synthetic profiles with independent item variation and lapse noise.
+    Initial half-lives center on 3, 7 or 14 days. A success adds a profile
+    gain times (1+elapsed/half_life) days, capped at 365 days; a failure
+    retains 60% of the half-life, with the initial half-life as the floor.
+    These are simulation assumptions, fixed before scoring.
+    """
+    def __init__(self, cards, seed):
+        rng = np.random.default_rng(seed)
+        group = rng.integers(0, 3, cards)
+        self.initial = np.take([3., 7., 14.], group) * rng.lognormal(0, 0.25, cards)
+        self.gain = np.take([2., 4., 8.], group)
+        self.lapse = np.take([0.05, 0.025, 0.01], group)
+        self.half = self.initial.copy()
+        self.last = np.zeros(cards)
+
+    def review(self, ids, now, draw, quality):
+        elapsed = now - self.last[ids]
+        half = self.half[ids]
+        success = draw < student_probability(elapsed, half, self.lapse[ids])
+        self.half[ids] = np.where(success, np.minimum(365, half + self.gain[ids]*(1+elapsed/half)),
+                                  np.maximum(self.initial[ids], 0.6*half))
+        self.last[ids] = now
+        return np.where(success, np.select([quality < 0.2, quality < 0.8], [2, 3], default=4), 1)
+
+
+def _replay(cards, events, seed):
+    rng = np.random.default_rng([seed, 1])
+    ids = np.arange(cards)
+    students = Students(cards, seed)
+    models = [policy(cards) for policy in POLICIES]
+    predictions = {m.name: [] for m in models if hasattr(m, "predict")}
+    outcomes = []
+    now = np.zeros(cards)
+    for index in range(events):
+        if index:
+            now += rng.uniform(0.25, 12)  # Common calendar, independent of all policies
+            for model in models:
+                if model.name in predictions:
+                    predictions[model.name].append(model.predict(ids, now))
+            grades = students.review(ids, now, rng.random(cards), rng.random(cards))
+            outcomes.append(grades > 1)
+        else:
+            grades = np.full(cards, 3)
+        for model in models:
+            model.update(ids, now, grades)
+
+    # Entire time blocks stay together. Defaults give 12/4/4 rounds,
+    # including the unscored first presentation in the initial block.
+    holdout = max(1, events // 5)
+    results = {}
+    for model in models:
+        row = {"model": model.name, "test_events": holdout*cards, "validation_events": holdout*cards}
+        for label, part in [("validation_", slice(-2*holdout, -holdout)), ("", slice(-holdout, None))]:
+            loss = rmse = None
+            if model.name in predictions:
+                loss, rmse = scores(np.asarray(outcomes[part]), predictions[model.name][part])
+            row.update({label+"log_loss": loss, label+"rmse": rmse})
+        results[model.name] = row
+    return results
+
+
+def _workload(policy, cards, days, seed):
+    model = policy(cards)
+    students = Students(cards, seed)
+    rng = np.random.default_rng([seed, 2])
+    ids = np.arange(cards)
+    now = np.zeros(cards)
+    interval = model.update(ids, now, np.full(cards, 3))
+    reviews = 0
+    probe_sum = 0.
+    while ids.size:
+        due = now + interval
+        probe_sum += np.sum(daily_sum(now, np.minimum(due, days), students.half[ids], students.lapse[ids]))
+        active = due <= days
+        ids, now = ids[active], due[active]
+        if ids.size:
+            # Draw for the whole cohort so dropping other cards cannot change
+            # a given card's draw at its nth review across different schedules.
+            grades = students.review(ids, now, rng.random(cards)[ids], rng.random(cards)[ids])
+            interval = model.update(ids, now, grades)
+            reviews += len(ids)
+    retention = float(probe_sum / (days*cards))
+    return {"reviews": reviews, "reviews_per_card": reviews/cards, "retention": retention,
+            "met_target": retention >= 0.9}
+
+
+def evaluate(cards=1000, events=20, days=180, seed=421):
+    """Return chronological holdout metrics and free-running daily probe results.
+    Events >= 5, cards and days >= 1, seed >= 0; all counts are integers.
+    """
+    for value, minimum in [(cards, 1), (events, 5), (days, 1), (seed, 0)]:
+        if type(value) is not int or value < minimum:
+            raise ValueError("Invalid trial size or seed")
+    rows = _replay(cards, events, seed)
+    for policy in POLICIES:
+        rows[policy.name].update(_workload(policy, cards, days, seed))
+    return list(rows.values())
