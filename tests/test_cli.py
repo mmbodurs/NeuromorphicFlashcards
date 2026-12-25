@@ -1,0 +1,48 @@
+import json
+import subprocess
+import sys
+
+import numpy as np
+import pytest
+
+from benchmark.chart import trajectory, draw
+from benchmark.__main__ import main
+
+
+def test_trajectory_separates_leak_injection_and_spike_reset():
+    days, fast, slow, voltage = trajectory([0]*6 + [1], [3]*7)
+    assert np.all(np.diff(days) >= 0)
+    assert (fast[0], slow[0], voltage[0]) == (0, 0, 0)
+    peaks = np.flatnonzero(voltage >= 1)
+    assert len(peaks) > 0
+    for i in peaks:
+        assert voltage[i+1] == 0 and days[i+1] == days[i]
+    before = np.flatnonzero(days == 1)[0]
+    previous = np.flatnonzero(days == 0)[-1]
+    assert fast[before] == pytest.approx(fast[previous] / np.e)
+    assert slow[before] == pytest.approx(slow[previous] * np.exp(-1/30))
+    fig = draw([0, 1], [2, 3])
+    assert len(fig.axes) == 2 and len(fig.axes[1].lines) == 2
+
+
+@pytest.mark.parametrize("days,grades", [([], []), ([0, 1], [3]), ([1, 0], [2, 3]),
+                                        ([0, np.nan], [3, 3]), ([0], [0])])
+def test_invalid_trajectory(days, grades):
+    with pytest.raises(ValueError):
+        trajectory(days, grades)
+
+
+def test_module_entrypoint_writes_png_outside_project(tmp_path):
+    out = tmp_path / "sample.png"
+    result = subprocess.run([sys.executable, "-B", "-m", "benchmark", "plot",
+                             "--output", str(out), "--times", "0,0.5,2",
+                             "--ratings", "3,1,4"], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert out.read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+
+
+def test_benchmark_json(capsys):
+    main(["run", "--cards", "5", "--events", "5", "--days", "2", "--json"])
+    report = json.loads(capsys.readouterr().out)
+    assert report["settings"] == {"cards": 5, "events": 5, "days": 2, "seed": 421}
+    assert len(report["results"]) == 4

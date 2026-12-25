@@ -1,0 +1,51 @@
+"""Run with python -m benchmark run or python -m benchmark plot --help."""
+
+import argparse
+import json
+from pathlib import Path
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Synthetic flashcard experiments")
+    commands = parser.add_subparsers(dest="command", required=True)
+    trial = commands.add_parser("run", help="Compare prediction errors and review workload")
+    trial.add_argument("--cards", type=int, default=1000)
+    trial.add_argument("--events", type=int, default=20, help="Common replay rounds including introduction")
+    trial.add_argument("--days", type=int, default=180, help="Independent workload horizon")
+    trial.add_argument("--seed", type=int, default=421)
+    trial.add_argument("--json", action="store_true", help="Include validation results in machine-readable output")
+    plot = commands.add_parser("plot", help="Save membrane and synaptic weight curves")
+    plot.add_argument("--times", default="0,0.15,0.3,0.45,1,2,4,7,10", help="Review days, comma-separated")
+    plot.add_argument("--ratings", default="3,3,4,3,3,2,1,3,4", help="One grade (1-4) per time")
+    plot.add_argument("--output", required=True, type=Path, help="Output image path, e.g. trace.png")
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "plot":
+            from .chart import draw
+            times = [float(t) for t in args.times.split(",")]
+            ratings = [int(r) for r in args.ratings.split(",")]
+            figure = draw(times, ratings)
+            figure.savefig(args.output, dpi=150)
+            print(args.output.resolve())
+            return
+        from .arena import evaluate
+        settings = dict(cards=args.cards, events=args.events, days=args.days, seed=args.seed)
+        results = evaluate(**settings)
+    except (ValueError, OSError) as error:
+        parser.error(str(error))
+    if args.json:
+        print(json.dumps(dict(settings=settings, results=results), indent=2, allow_nan=False))
+        return
+    print(f"{args.cards} cards | {args.events} replay rounds | {args.days} workload days | seed {args.seed}")
+    print(f"{'Model':<16} {'Log-loss':>9} {'RMSE':>8} {'Reviews/card':>13} {'Daily recall':>13} {'>=90%':>7}")
+    for row in results:
+        loss, rmse = ["--" if row[k] is None else f"{row[k]:.4f}" for k in ("log_loss", "rmse")]
+        met = "yes" if row["met_target"] else "no"
+        print(f"{row['model']:<16} {loss:>9} {rmse:>8} {row['reviews_per_card']:13.2f} "
+              f"{row['retention']:13.1%} {met:>7}")
+    print("Errors use the chronological test block. -- indicates no native recall probability.")
+    print("Daily recall is mean pre-review probe probability. Initial presentations are excluded.")
+
+
+if __name__ == "__main__":
+    main()
