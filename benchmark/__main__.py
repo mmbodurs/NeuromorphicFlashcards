@@ -20,6 +20,12 @@ def main(argv=None):
     trial.add_argument("--compare-traces", action="store_true",
                        help="Also evaluate experimental two-trace schedules at the same 90%% target")
     trial.add_argument("--json", action="store_true", help="Include validation, calibration bins and profile results")
+    trace = commands.add_parser("trace", help="Check one two-trace setting under five study conditions")
+    trace.add_argument("--params", nargs=7, type=float, default=(100, .06, .8, 300, .55, .2, .75),
+                       metavar=("START_DAYS", "GROWTH", "SHRINK", "MAX_TAU_DAYS", "ETA_SLOW", "ALPHA", "RETAINED"))
+    trace.add_argument("--cards", type=int, default=1000)
+    trace.add_argument("--days", type=int, default=180)
+    trace.add_argument("--seeds", type=int, nargs="+", default=[421])
     plot = commands.add_parser("plot", help="Save membrane and synaptic weight curves")
     plot.add_argument("--model", choices=("original", "consolidated", "adaptive"), default="original")
     calendar = plot.add_mutually_exclusive_group()
@@ -29,6 +35,11 @@ def main(argv=None):
     plot.add_argument("--output", required=True, type=Path, help="Output image path, e.g. trace.png")
     args = parser.parse_args(argv)
     try:
+        if args.command == "trace":
+            from .trace_search import Candidate, evaluate_candidate
+            report = evaluate_candidate(Candidate(*args.params), args.seeds, args.cards, args.days)
+            print(json.dumps(report, indent=2, allow_nan=False))
+            return
         if args.command == "plot":
             from .chart import draw
             from .policies import DualTrace, ConsolidatedTrace, AdaptiveTrace

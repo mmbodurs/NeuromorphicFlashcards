@@ -1,8 +1,11 @@
+import json
+
 import pytest
 
 from benchmark.trace_search import Candidate, conditions, assess, candidates, rank
 from benchmark.policies import AdaptiveTrace
 from benchmark.arena import _workload
+from benchmark.__main__ import main
 
 
 def test_candidate_grid_is_deterministic_and_keeps_target():
@@ -39,3 +42,29 @@ def test_rank_prioritizes_feasible_settings_then_load():
     acceptable = dict(cheap, mean_reviews=50, min_profile=0.905)
     costly = dict(acceptable, mean_reviews=65, min_profile=0.91)
     assert rank(acceptable) < rank(costly) < rank(cheap)
+
+
+def test_candidate_cli_returns_all_conditions_and_reproducible_summary(capsys):
+    args = ["trace", "--cards", "15", "--days", "8", "--seeds", "71", "72",
+            "--params", "40", "0.06", "0.5", "300", "0.55", "0.2", "0.75"]
+    main(args)
+    report = json.loads(capsys.readouterr().out)
+    assert report["seeds"] == [71, 72]
+    assert report["parameters"]["tau_slow"] == 40
+    assert report["parameters"]["target"] == 0.9
+    assert len(report["conditions"]) == len(conditions)
+    assert report["summary"]["runs"] == len(conditions) * 2
+    for condition in report["conditions"]:
+        assert condition["min_profile"] <= condition["min_retention"]
+        assert condition["profiles"]["Short"]["reviews_per_card"] >= 0
+        assert condition["mean_reviews"] >= 0
+    main(args)
+    assert json.loads(capsys.readouterr().out) == report
+
+
+@pytest.mark.parametrize("extra", [["--seeds", "4", "4"], ["--seeds", "-1"],
+                                    ["--days", "0"], ["--cards", "0"],
+                                    ["--params", "1", ".5", ".8", "50", ".4", ".2", ".8"]])
+def test_invalid_trace_arguments_are_cli_errors(extra):
+    with pytest.raises(SystemExit, match="2"):
+        main(["trace", *extra])

@@ -41,21 +41,53 @@ def candidates():
         yield Candidate(*settings)
 
 
-def assess(candidate, seeds, cards=1000, days=180):
-    """Compute mean review load and the lowest mean retention over groups and runs."""
-    if cards < 1 or days < 1:
-        raise ValueError("Use at least one card and one day")
-    rows = [_workload(candidate.build, cards, days, seed, sessions_per_day=sessions,
-                      gain_scale=scale)
-            for seed in seeds for sessions, scale in conditions]
-    if not rows:
-        raise ValueError("At least one seed is required")
+def _summary(rows):
     return {
         "runs": len(rows),
         "mean_reviews": sum(row["reviews_per_card"] for row in rows) / len(rows),
         "min_retention": min(row["retention"] for row in rows),
         "min_profile": min(p["retention"] for row in rows for p in row["profiles"]),
     }
+
+
+def evaluate_candidate(candidate, seeds, cards=1000, days=180):
+    """Return the condition means and the worst observed cohort mean.
+
+    Each run gets equal weight. Within a profile, pool card counts across
+    seeds so a small group contributes in proportion to its size.
+    """
+    seeds = list(seeds)
+    if cards < 1 or days < 1:
+        raise ValueError("Use at least one card and one day")
+    if not seeds or len(set(seeds)) != len(seeds) or min(seeds) < 0:
+        raise ValueError("Use distinct nonnegative seeds")
+    parameters = candidate.build(1).parameters()
+    groups = []
+    all_rows = []
+    for sessions, scale in conditions:
+        rows = [_workload(candidate.build, cards, days, seed,
+                          sessions_per_day=sessions, gain_scale=scale) for seed in seeds]
+        all_rows.extend(rows)
+        profiles = {}
+        for row in rows:
+            for profile in row["profiles"]:
+                totals = profiles.setdefault(profile["profile"], dict(cards=0, reviews=0, recall=0.))
+                totals["cards"] += profile["cards"]
+                totals["reviews"] += profile["reviews"]
+                totals["recall"] += profile["cards"] * profile["retention"]
+        for totals in profiles.values():
+            totals["retention"] = totals.pop("recall") / totals["cards"]
+            totals["reviews_per_card"] = totals["reviews"] / totals["cards"]
+        groups.append(dict(_summary(rows), sessions_per_day=sessions, gain_scale=scale,
+                           mean_retention=sum(r["retention"] for r in rows) / len(rows),
+                           profiles=profiles))
+    return dict(cards=cards, days=days, seeds=seeds, parameters=parameters,
+                summary=_summary(all_rows), conditions=groups)
+
+
+def assess(candidate, seeds, cards=1000, days=180):
+    """Rankable summary of one setting on a shared set of seeds."""
+    return evaluate_candidate(candidate, seeds, cards, days)["summary"]
 
 
 def rank(result):
