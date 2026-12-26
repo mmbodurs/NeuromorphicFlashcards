@@ -50,6 +50,22 @@ def test_benchmark_json(capsys):
     assert len(report["results"]) == 4
 
 
+@pytest.mark.parametrize("lowest,groups_met", [(0.89999, "no"), (0.90, "yes")])
+def test_cli_separates_average_profile_and_card_targets(monkeypatch, capsys, lowest, groups_met):
+    row = dict(model="SM-2", log_loss=None, rmse=None, reviews_per_card=5,
+               retention=(0.96 + lowest)/2, met_target=True, cards_below_target=1,
+               profiles=[{"retention": 0.96}, {"retention": lowest}],
+               calibration=dict(model="Fitted SM-2", log_loss=0.4, rmse=0.3, training_events=44))
+    monkeypatch.setattr("benchmark.arena.evaluate", lambda **kwargs: [row])
+    main(["run", "--cards", "4"])
+    lines = capsys.readouterr().out.splitlines()
+    header = next(line for line in lines if line.startswith("Model"))
+    assert "Mean>=90%" in header and "Min group" in header
+    assert "Groups>=90%" in header and "Cards<90%" in header
+    result = next(line for line in lines if line.startswith("SM-2 ")).split()
+    assert result[-4:] == ["yes", f"{lowest:.2%}", groups_met, "1"]
+
+
 def test_extensionless_plot_reports_actual_output(tmp_path, capsys):
     main(["plot", "--output", str(tmp_path / "result")])
     assert capsys.readouterr().out.strip() == str(tmp_path / "result.png")

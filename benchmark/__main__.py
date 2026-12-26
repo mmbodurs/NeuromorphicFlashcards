@@ -74,14 +74,18 @@ def main(argv=None):
     print(f"Sessions/day: {args.sessions_per_day or 'as due'} | learning gain multiplier: {args.gain_scale:g}")
     if args.intro_days:
         print(f"Extra midday session on each of the first {args.intro_days} days.")
-    print(f"{'Model':<16} {'Log-loss':>9} {'RMSE':>8} {'Reviews/card':>13} {'Daily recall':>13} {'>=90%':>7}")
+    print(f"{'Model':<16} {'Log-loss':>9} {'RMSE':>8} {'Reviews/card':>13} {'Daily recall':>13} "
+          f"{'Mean>=90%':>9} {'Min group':>9} {'Groups>=90%':>11} {'Cards<90%':>9}")
     for row in results:
         loss, rmse = ["--" if row[k] is None else f"{row[k]:.4f}" for k in ("log_loss", "rmse")]
         met = "yes" if row["met_target"] else "no"
+        lowest = min(profile["retention"] for profile in row["profiles"])
+        groups_met = "yes" if lowest >= 0.9 else "no"
         print(f"{row['model']:<16} {loss:>9} {rmse:>8} {row['reviews_per_card']:13.2f} "
-              f"{row['retention']:13.1%} {met:>7}")
+              f"{row['retention']:13.2%} {met:>9} {lowest:9.2%} {groups_met:>11} {row['cards_below_target']:9}")
     print("Errors use the chronological test block. -- indicates no native recall probability.")
     print("Daily recall is mean pre-review probe probability. Initial presentations are excluded.")
+    print("Groups must each meet the target before rounding. Cards<90% counts individual cards below target.")
     fitted = next(row["calibration"] for row in results if "calibration" in row)
     print(f"{fitted['model']} (same schedule): test log-loss {fitted['log_loss']:.4f}, "
           f"RMSE {fitted['rmse']:.4f}; fitted on {fitted['training_events']} earlier events.")
