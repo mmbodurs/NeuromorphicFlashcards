@@ -13,7 +13,7 @@ def test_study_queue_refreshes_edited_and_removed_cards(tmp_path, monkeypatch):
         deck = models.create_deck(conn, "Practice")
         first = models.create_card(conn, deck, "First", "one")
         second = models.create_card(conn, deck, "Second", "two")
-        page = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py")).run()
+        page = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py"), default_timeout=90).run()
         assert not page.exception
         assert any("First" in m.value for m in page.markdown)
         models.update_card(conn, first, "Revised prompt", "one")

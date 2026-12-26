@@ -15,6 +15,11 @@ def _study_options(parser):
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Synthetic flashcard experiments")
     commands = parser.add_subparsers(dest="command", required=True)
+    calibration = commands.add_parser("calibrate", help="Fit a screened readout and measure its Pareto frontier")
+    calibration.add_argument("--cards", type=int, default=1000)
+    calibration.add_argument("--days", type=int, default=180)
+    calibration.add_argument("--seeds", nargs="+", type=int, default=list(range(13001, 13051)))
+    calibration.add_argument("--plot", type=Path, help="Optional PNG path for the Pareto curve")
     trial = commands.add_parser("run", help="Compare prediction errors and review workload")
     trial.add_argument("--cards", type=int, default=1000)
     trial.add_argument("--events", type=int, default=20, help="Common replay rounds including introduction")
@@ -44,6 +49,14 @@ def main(argv=None):
     plot.add_argument("--output", required=True, type=Path, help="Output image path, e.g. trace.png")
     args = parser.parse_args(argv)
     try:
+        if args.command == "calibrate":
+            from .calibration import compare
+            result = compare(range(12001, 12011), args.seeds, cards=args.cards, days=args.days)
+            if args.plot:
+                from .chart import pareto_figure
+                pareto_figure(result).savefig(args.plot, format="png", dpi=150)
+            print(json.dumps(result, indent=2, allow_nan=False))
+            return
         if args.command == "trace":
             from .trace_search import Candidate, evaluate_candidate
             report = evaluate_candidate(Candidate(*args.params), args.seeds, args.cards, args.days,

@@ -55,3 +55,25 @@ def draw(times, ratings, *, policy=DualTrace):
         ax.grid(axis="y", alpha=0.2)
     fig.suptitle(f"{policy.name} | Memory response to direct reviews", x=0.08, ha="left")
     return fig
+
+
+def pareto_figure(report):
+    """Plot the empirical frontier among calibrated thresholds and the raw reference."""
+    fig = Figure(figsize=(8, 4.5), layout="constrained")
+    ax = fig.subplots()
+    ax.set(title="Screened trace   /   Kalibrasyon ve tekrar yükü",
+           xlabel="Kart başına tekrar", ylabel="En düşük grup ortalaması (%)")
+    ax.axhline(90, color="#71777c", linestyle=":", label="%90 hedef")
+    points = report["pareto"]
+    ax.plot([p["reviews_per_card"] for p in points], [100*p["min_profile"] for p in points],
+            color="#087466", label="Kalibre edilmiş Pareto eğrisi")
+    for p in report["curve"]:
+        xy = p["reviews_per_card"], 100*p["min_profile"]
+        ax.scatter(*xy, color="#087466")
+        ax.annotate(f'%{100*p["target"]:g}', xy, xytext=(4, 6), textcoords="offset points")
+    raw = report["before"]
+    ax.scatter(raw["reviews_per_card"], 100*raw["min_profile"], marker="D",
+               color="#b25419", label="Kalibrasyon öncesi")
+    ax.margins(.12, .18)
+    ax.legend(loc="upper left", bbox_to_anchor=(0, -.15), ncol=3, frameon=False)
+    return fig

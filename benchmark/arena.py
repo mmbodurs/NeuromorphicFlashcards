@@ -121,20 +121,22 @@ class Students:
         return np.where(success, np.select([quality < 0.2, quality < 0.8], [2, 3], default=4), 1)
 
 
-def _replay(cards, events, seed, policies=POLICIES, gain_scale=1.0):
+def history(cards, events, seed, policies, gain_scale=1.0):
+    """Collect pre-answer predictions and outcomes on one shared calendar."""
     rng = np.random.default_rng([seed, 1])
     ids = np.arange(cards)
     students = Students(cards, seed, gain_scale)
     models = [policy(cards) for policy in policies]
     predictions = {m.name: [] for m in models if hasattr(m, "predict")}
     outcomes = []
-    sm2 = next(model for model in models if isinstance(model, SM2))
+    sm2 = next((model for model in models if isinstance(model, SM2)), None)
     ratios = []
     now = np.zeros(cards)
     for index in range(events):
         if index:
             elapsed = rng.uniform(0.25, 12)  # Common calendar, independent of all policies
-            ratios.append(elapsed / sm2.interval)
+            if sm2 is not None:
+                ratios.append(elapsed / sm2.interval)
             now += elapsed
             for model in models:
                 if model.name in predictions:
@@ -145,6 +147,11 @@ def _replay(cards, events, seed, policies=POLICIES, gain_scale=1.0):
             grades = np.full(cards, 3)
         for model in models:
             model.update(ids, now, grades)
+    return students, models, predictions, outcomes, ratios
+
+
+def _replay(cards, events, seed, policies=POLICIES, gain_scale=1.0):
+    students, models, predictions, outcomes, ratios = history(cards, events, seed, policies, gain_scale)
 
     # Entire time blocks stay together. Defaults give 12/4/4 rounds,
     # including the unscored first presentation in the initial block.
@@ -159,7 +166,7 @@ def _replay(cards, events, seed, policies=POLICIES, gain_scale=1.0):
         row.update(log_loss=None, rmse=None, validation_log_loss=None, validation_rmse=None)
         report = row
         forecast = predictions.get(model.name)
-        if model is sm2:
+        if isinstance(model, SM2):
             report = {"model": "SM-2 + fitted recall", "training_events": len(outcomes[train])*cards}
             row["calibration"] = report
             forecast = calibration.predict(ratios)

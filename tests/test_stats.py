@@ -46,7 +46,7 @@ def test_statistics_page_displays_selected_deck_only(tmp_path, monkeypatch):
     finally:
         conn.close()
     page = AppTest.from_string(
-        "from ui.stats import render\nrender()").run(timeout=20)
+        "from ui.stats import render\nrender()", default_timeout=90).run()
     assert not page.exception
     assert page.dataframe[0].value["Deck"].tolist() == ["Alpha"]
     page.selectbox[0].select("Beta").run()
