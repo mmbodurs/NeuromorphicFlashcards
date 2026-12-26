@@ -244,10 +244,13 @@ def _workload(policy, cards, days, seed, *, sessions_per_day=0, gain_scale=1.0):
             interval = model.update(ids, now, grades)
             reviews[ids] += 1
     retention = float(probe_sum.mean() / days)
+    below_target = probe_sum / days < 0.9
     profiles = [{"profile": name, "cards": int(mask.sum()), "reviews": int(reviews[mask].sum()),
+                 "cards_below_target": int(below_target[mask].sum()),
                  "retention": float(probe_sum[mask].mean()/days)} for name, mask in students.groups()]
     total = int(reviews.sum())
     result = {"reviews": total, "reviews_per_card": float(reviews.mean()),
+              "cards_below_target": int(below_target.sum()),
               "mean_delay_hours": 24 * delay_days / total if total else None,
               "retention": retention, "met_target": retention >= 0.9, "profiles": profiles}
     if audit is not None:

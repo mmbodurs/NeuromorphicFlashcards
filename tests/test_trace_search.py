@@ -57,6 +57,8 @@ def test_candidate_cli_returns_all_conditions_and_reproducible_summary(capsys):
     for condition in report["conditions"]:
         assert condition["min_profile"] <= condition["min_retention"]
         assert condition["profiles"]["Short"]["reviews_per_card"] >= 0
+        assert sum(p["cards_below_target"] for p in condition["profiles"].values()) == condition["cards_below_target"]
+        assert 0 <= condition["cards_below_target"] <= 30
         assert condition["mean_reviews"] >= 0
     main(args)
     assert json.loads(capsys.readouterr().out) == report

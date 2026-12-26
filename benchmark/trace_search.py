@@ -71,8 +71,10 @@ def evaluate_candidate(candidate, seeds, cards=1000, days=180):
         profiles = {}
         for row in rows:
             for profile in row["profiles"]:
-                totals = profiles.setdefault(profile["profile"], dict(cards=0, reviews=0, recall=0.))
+                totals = profiles.setdefault(profile["profile"],
+                                             dict(cards=0, reviews=0, recall=0., cards_below_target=0))
                 totals["cards"] += profile["cards"]
+                totals["cards_below_target"] += profile["cards_below_target"]
                 totals["reviews"] += profile["reviews"]
                 totals["recall"] += profile["cards"] * profile["retention"]
         for totals in profiles.values():
@@ -80,6 +82,7 @@ def evaluate_candidate(candidate, seeds, cards=1000, days=180):
             totals["reviews_per_card"] = totals["reviews"] / totals["cards"]
         groups.append(dict(_summary(rows), sessions_per_day=sessions, gain_scale=scale,
                            mean_retention=sum(r["retention"] for r in rows) / len(rows),
+                           cards_below_target=sum(r["cards_below_target"] for r in rows),
                            profiles=profiles))
     return dict(cards=cards, days=days, seeds=seeds, parameters=parameters,
                 summary=_summary(all_rows), conditions=groups)

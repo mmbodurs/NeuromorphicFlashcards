@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from benchmark.arena import evaluate, reliability_bins
+from benchmark.arena import Students, _workload, evaluate, reliability_bins, student_probability
 
 
 def test_reliability_bins_keep_zero_one_and_empty_ranges():
@@ -36,3 +36,21 @@ def test_single_card_has_one_populated_profile():
     for row in results:
         assert len(row["profiles"]) == 1
         assert row["profiles"][0]["retention"] == pytest.approx(row["retention"])
+
+
+def test_cards_below_target_use_individual_time_averages():
+    class Deferred:
+        def __init__(self, cards):
+            pass
+
+        def update(self, ids, now, grades):
+            return np.full(len(ids), 10.)
+
+    students = Students(100, 37)
+    daily = [student_probability(day, students.half, students.lapse) for day in (1, 2)]
+    missed = np.mean(daily, axis=0) < 0.9
+    result = _workload(Deferred, 100, 2, 37)
+    assert 0 < result["cards_below_target"] == missed.sum() < 100
+    for group, (name, mask) in zip(result["profiles"], students.groups()):
+        assert group["profile"] == name
+        assert group["cards_below_target"] == missed[mask].sum()
