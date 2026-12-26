@@ -25,6 +25,12 @@ def main(argv=None):
     trial.add_argument("--events", type=int, default=20, help="Common replay rounds including introduction")
     trial.add_argument("--days", type=int, default=180, help="Independent workload horizon")
     trial.add_argument("--seed", type=int, default=421)
+    trial.add_argument("--family", choices=("exponential", "power"), default="exponential")
+    revlog = commands.add_parser("revlog", help="Score held-out Anki reviews in CSV or Parquet",
+        description="Use id/cid/ease (Anki milliseconds), or card_id/rating with timestamp "
+                    "or review_th and elapsed_days/elapsed_seconds. Optional user_id separates learners.")
+    revlog.add_argument("path", type=Path)
+    revlog.add_argument("--time-unit", choices=("ms", "s"), default="ms", help="Unit for timestamp")
     _study_options(trial)
     trial.set_defaults(sessions_per_day=0, gain_scale=1.)
     trial.add_argument("--compare-traces", action="store_true",
@@ -49,6 +55,10 @@ def main(argv=None):
     plot.add_argument("--output", required=True, type=Path, help="Output image path, e.g. trace.png")
     args = parser.parse_args(argv)
     try:
+        if args.command == "revlog":
+            from .revlog import load_revlog, replay
+            print(json.dumps(replay(load_revlog(args.path, unit=args.time_unit)), indent=2, allow_nan=False))
+            return
         if args.command == "calibrate":
             from .calibration import compare
             result = compare(range(12001, 12011), args.seeds, cards=args.cards, days=args.days)
@@ -78,6 +88,8 @@ def main(argv=None):
             return
         from .arena import evaluate
         settings = dict(cards=args.cards, events=args.events, days=args.days, seed=args.seed)
+        if args.family != "exponential":
+            settings["family"] = args.family
         if args.compare_traces:
             settings["compare_traces"] = True
         if args.sessions_per_day:
@@ -92,7 +104,7 @@ def main(argv=None):
     if args.json:
         print(json.dumps(dict(settings=settings, results=results), indent=2, allow_nan=False))
         return
-    print(f"{args.cards} cards | {args.events} replay rounds | {args.days} workload days | seed {args.seed}")
+    print(f"{args.cards} cards | {args.events} replay rounds | {args.days} workload days | seed {args.seed} | {args.family}")
     print(f"Sessions/day: {args.sessions_per_day or 'as due'} | learning gain multiplier: {args.gain_scale:g}")
     if args.intro_days:
         print(f"Extra midday session on each of the first {args.intro_days} days.")

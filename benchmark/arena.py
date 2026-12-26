@@ -94,6 +94,9 @@ class Students:
     retains 60% of the half-life, with the initial half-life as the floor.
     These are simulation assumptions, fixed before scoring.
     """
+    probability = staticmethod(student_probability)
+    daily_sum = staticmethod(daily_sum)
+
     def __init__(self, cards, seed, gain_scale=1.0):
         rng = np.random.default_rng(seed)
         group = rng.integers(0, 3, cards)
@@ -114,18 +117,52 @@ class Students:
     def review(self, ids, now, draw, quality):
         elapsed = now - self.last[ids]
         half = self.half[ids]
-        success = draw < student_probability(elapsed, half, self.lapse[ids])
+        success = draw < self.probability(elapsed, half, self.lapse[ids])
         self.half[ids] = np.where(success, np.minimum(365, half + self.gain[ids]*(1+elapsed/half)),
                                   np.maximum(self.initial[ids], 0.6*half))
         self.last[ids] = now
         return np.where(success, np.select([quality < 0.2, quality < 0.8], [2, 3], default=4), 1)
 
 
-def history(cards, events, seed, policies, gain_scale=1.0):
+class PowerStudents(Students):
+    """Alternative hypothesis with the same half-life, gains and lapse noise."""
+
+    @staticmethod
+    def probability(elapsed, half_life, lapse):
+        """P(t) = (1-lapse)/(1+t/h), t >= 0 and h > 0 in days."""
+        return (1-lapse) / (1 + elapsed/half_life)
+
+    @classmethod
+    def daily_sum(cls, start, end, half_life, lapse):
+        """Exact integer-day probes in (start, end], before any review.
+
+        Bound temporary array size even for very long FSRS intervals.
+        """
+        start, end, half_life, lapse = np.broadcast_arrays(start, end, half_life, lapse)
+        first = np.floor(start) + 1
+        count = (np.floor(end) - first + 1).astype(int)
+        offset = first - start
+        total = np.zeros_like(offset)
+        maximum = int(np.max(count, initial=0))
+        for i in range(0, maximum, 32):
+            k = np.arange(i, min(i+32, maximum)).reshape((-1,) + (1,)*count.ndim)
+            p = cls.probability(offset+k, half_life, lapse)
+            total += np.where(k < count, p, 0.).sum(axis=0)
+        return total
+
+
+def _students(family, cards, seed, gain_scale):
+    classes = {"exponential": Students, "power": PowerStudents}
+    if family not in classes:
+        raise ValueError("Unknown forgetting family")
+    return classes[family](cards, seed, gain_scale)
+
+
+def history(cards, events, seed, policies, gain_scale=1.0, *, family="exponential"):
     """Collect pre-answer predictions and outcomes on one shared calendar."""
     rng = np.random.default_rng([seed, 1])
     ids = np.arange(cards)
-    students = Students(cards, seed, gain_scale)
+    students = _students(family, cards, seed, gain_scale)
     models = [policy(cards) for policy in policies]
     predictions = {m.name: [] for m in models if hasattr(m, "predict")}
     outcomes = []
@@ -150,14 +187,15 @@ def history(cards, events, seed, policies, gain_scale=1.0):
     return students, models, predictions, outcomes, ratios
 
 
-def _replay(cards, events, seed, policies=POLICIES, gain_scale=1.0):
-    students, models, predictions, outcomes, ratios = history(cards, events, seed, policies, gain_scale)
+def _replay(cards, events, seed, policies=POLICIES, gain_scale=1.0, *, family="exponential"):
+    students, models, predictions, outcomes, ratios = history(
+        cards, events, seed, policies, gain_scale, family=family)
 
     # Entire time blocks stay together. Defaults give 12/4/4 rounds,
     # including the unscored first presentation in the initial block.
     holdout = max(1, events // 5)
     train = slice(None, -2*holdout)
-    calibration = fit_sm2_calibration(ratios[train], outcomes[train])
+    calibration = fit_sm2_calibration(ratios[train], outcomes[train]) if ratios else None
     results = {}
     for model in models:
         row = {"model": model.name, "test_events": holdout*cards, "validation_events": holdout*cards}
@@ -213,7 +251,8 @@ class _TraceAudit:
         }
 
 
-def _workload(policy, cards, days, seed, *, sessions_per_day=0, gain_scale=1.0, intro_days=0):
+def _workload(policy, cards, days, seed, *, sessions_per_day=0, gain_scale=1.0, intro_days=0,
+              family="exponential"):
     """Review immediately when due (0) or at the next equally spaced session.
 
     Round the delay up in session units, keeping the calendar on its grid.
@@ -222,7 +261,7 @@ def _workload(policy, cards, days, seed, *, sessions_per_day=0, gain_scale=1.0, 
     Planned limits and realized sub-day reviews are counted separately.
     """
     model = policy(cards)
-    students = Students(cards, seed, gain_scale)
+    students = _students(family, cards, seed, gain_scale)
     rng = np.random.default_rng([seed, 2])
     ids = np.arange(cards)
     now = np.zeros(cards)
@@ -241,7 +280,7 @@ def _workload(policy, cards, days, seed, *, sessions_per_day=0, gain_scale=1.0, 
             due = (np.rint(now * sessions_per_day) + slots) / sessions_per_day
         else:
             due = planned
-        probe_sum[ids] += daily_sum(now, np.minimum(due, days), students.half[ids], students.lapse[ids])
+        probe_sum[ids] += students.daily_sum(now, np.minimum(due, days), students.half[ids], students.lapse[ids])
         active = due <= days
         delay_days += float(np.maximum(0., due[active] - planned[active]).sum())
         ids, now = ids[active], due[active]
@@ -280,7 +319,7 @@ def validate_study_conditions(days, sessions_per_day, gain_scale, intro_days):
 
 
 def evaluate(cards=1000, events=20, days=180, seed=421, *, compare_traces=False,
-             sessions_per_day=0, gain_scale=1.0, intro_days=0):
+             sessions_per_day=0, gain_scale=1.0, intro_days=0, family="exponential"):
     """Return chronological holdout metrics and free-running daily probe results.
     Events >= 5, cards and days >= 1, seed >= 0; all counts are integers.
     sessions_per_day=0 follows due times, 1..1440 models regular attendance.
@@ -293,11 +332,11 @@ def evaluate(cards=1000, events=20, days=180, seed=421, *, compare_traces=False,
             raise ValueError("Invalid trial size or seed")
     validate_study_conditions(days, sessions_per_day, gain_scale, intro_days)
     policies = TRACE_COMPARISON if compare_traces else POLICIES
-    rows = _replay(cards, events, seed, policies, gain_scale)
+    rows = _replay(cards, events, seed, policies, gain_scale, family=family)
     for policy in policies:
         row = rows[policy.name]
         row.update(_workload(policy, cards, days, seed, sessions_per_day=sessions_per_day,
-                             gain_scale=gain_scale, intro_days=intro_days))
+                               gain_scale=gain_scale, intro_days=intro_days, family=family))
         errors = row.get("calibration", row).pop("profile_errors", {})
         for profile in row["profiles"]:
             profile.update(errors.get(profile["profile"], {"test_log_loss": None, "test_rmse": None}))
