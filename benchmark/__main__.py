@@ -27,7 +27,7 @@ def main(argv=None):
     trace.add_argument("--days", type=int, default=180)
     trace.add_argument("--seeds", type=int, nargs="+", default=[421])
     plot = commands.add_parser("plot", help="Save membrane and synaptic weight curves")
-    plot.add_argument("--model", choices=("original", "consolidated", "adaptive"), default="original")
+    plot.add_argument("--model", choices=("original", "consolidated", "adaptive", "screened"), default="original")
     calendar = plot.add_mutually_exclusive_group()
     calendar.add_argument("--times", default="0,0.15,0.3,0.45,1,2,4,7,10", help="Review days, comma-separated")
     calendar.add_argument("--scheduled", action="store_true", help="Follow the selected model's due dates")
@@ -42,8 +42,9 @@ def main(argv=None):
             return
         if args.command == "plot":
             from .chart import draw
-            from .policies import DualTrace, ConsolidatedTrace, AdaptiveTrace
-            models = {"original": DualTrace, "consolidated": ConsolidatedTrace, "adaptive": AdaptiveTrace}
+            from .policies import DualTrace, ConsolidatedTrace, AdaptiveTrace, ScreenedTrace
+            models = {"original": DualTrace, "consolidated": ConsolidatedTrace,
+                      "adaptive": AdaptiveTrace, "screened": ScreenedTrace}
             times = None if args.scheduled else [float(t) for t in args.times.split(",")]
             ratings = [int(r) for r in args.ratings.split(",")]
             figure = draw(times, ratings, policy=models[args.model])

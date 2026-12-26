@@ -33,3 +33,24 @@ def test_compare_traces_entrypoint(capsys):
     report = json.loads(capsys.readouterr().out)
     assert report["settings"]["compare_traces"] is True
     assert {DualTrace.name, ConsolidatedTrace.name} <= {r["model"] for r in report["results"]}
+
+
+def test_screened_schedule_matches_selected_parameters_and_delayed_target():
+    from benchmark.policies import ScreenedTrace
+    from benchmark.trace_search import Candidate
+
+    selected = Candidate(20, 0.09, 0.5, 300, 0.55, 0.15, 0.4)
+    assert ScreenedTrace(1).parameters() == selected.build(1).parameters()
+    result = _workload(ScreenedTrace, 1000, 180, 2500, sessions_per_day=1, gain_scale=0.75)
+    assert result["reviews_per_card"] < 70
+    assert min(profile["retention"] for profile in result["profiles"]) >= 0.90
+
+
+def test_screened_model_in_cli_and_plot(capsys, tmp_path):
+    main(["run", "--compare-traces", "--cards", "10", "--days", "3", "--events", "5", "--json"])
+    report = json.loads(capsys.readouterr().out)
+    screened, = [r for r in report["results"] if r["model"] == "Screened trace"]
+    assert screened["parameters"]["target"] == 0.9
+    path = tmp_path / "screened.png"
+    main(["plot", "--model", "screened", "--scheduled", "--output", str(path)])
+    assert path.read_bytes().startswith(b"\x89PNG")

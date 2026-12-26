@@ -97,6 +97,19 @@ class AdaptiveTrace(DualTrace):
         return np.clip(tau * factor, self.params.tau_slow, self.ceiling_days)
 
 
+class ScreenedTrace(AdaptiveTrace):
+    """Fixed winner of the five-condition synthetic screen (seeds 101–105).
+
+    Rank by mean reviews with a 90.2% minimum profile mean during selection.
+    The scheduling target itself stays at 90%.
+    """
+    name = "Screened trace"
+
+    def __init__(self, cards):
+        params = Parameters(tau_slow=20, eta_slow=0.55, alpha=0.15, retained=0.4)
+        super().__init__(cards, params, growth=0.09, shrink=0.5, ceiling_days=300)
+
+
 class SM2:
     """SM-2 inter-day schedule. Grades 1..4 map to quality 0,3,4,5.
     Intervals (days) are 1, 6, then ceil(previous * ease); q<3 restarts
@@ -165,4 +178,4 @@ class Legacy:
 
 
 POLICIES = (DualTrace, SM2, FSRS, Legacy)
-TRACE_COMPARISON = (*POLICIES, ConsolidatedTrace, AdaptiveTrace)
+TRACE_COMPARISON = (*POLICIES, ConsolidatedTrace, AdaptiveTrace, ScreenedTrace)
