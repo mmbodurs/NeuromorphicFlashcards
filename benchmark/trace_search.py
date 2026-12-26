@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from itertools import product
 
 from snn.dual_trace import Parameters
-from .arena import _workload
+from .arena import _workload, validate_study_conditions
 from .policies import AdaptiveTrace
 
 
@@ -50,23 +50,33 @@ def _summary(rows):
     }
 
 
-def evaluate_candidate(candidate, seeds, cards=1000, days=180):
+def evaluate_candidate(candidate, seeds, cards=1000, days=180, *,
+                       sessions_per_day=None, gain_scale=None, intro_days=0):
     """Return the condition means and the worst observed cohort mean.
 
     Each run gets equal weight. Within a profile, pool card counts across
-    seeds so a small group contributes in proportion to its size.
+    seeds so a small group contributes in proportion to its size. Supplying
+    attendance or gain selects a single trial instead of the five defaults.
+    Its omitted settings default to immediate reviews and unit learning gain.
+    Intro days add a second session to a once-daily schedule.
     """
     seeds = list(seeds)
     if cards < 1 or days < 1:
         raise ValueError("Use at least one card and one day")
     if not seeds or len(set(seeds)) != len(seeds) or min(seeds) < 0:
         raise ValueError("Use distinct nonnegative seeds")
+    trials = conditions
+    if sessions_per_day is not None or gain_scale is not None or intro_days:
+        sessions = 0 if sessions_per_day is None else sessions_per_day
+        scale = 1. if gain_scale is None else gain_scale
+        validate_study_conditions(days, sessions, scale, intro_days)
+        trials = ((sessions, scale),)
     parameters = candidate.build(1).parameters()
     groups = []
     all_rows = []
-    for sessions, scale in conditions:
+    for sessions, scale in trials:
         rows = [_workload(candidate.build, cards, days, seed,
-                          sessions_per_day=sessions, gain_scale=scale) for seed in seeds]
+                          sessions_per_day=sessions, gain_scale=scale, intro_days=intro_days) for seed in seeds]
         all_rows.extend(rows)
         profiles = {}
         for row in rows:
@@ -80,7 +90,7 @@ def evaluate_candidate(candidate, seeds, cards=1000, days=180):
         for totals in profiles.values():
             totals["retention"] = totals.pop("recall") / totals["cards"]
             totals["reviews_per_card"] = totals["reviews"] / totals["cards"]
-        groups.append(dict(_summary(rows), sessions_per_day=sessions, gain_scale=scale,
+        groups.append(dict(_summary(rows), sessions_per_day=sessions, gain_scale=scale, intro_days=intro_days,
                            mean_retention=sum(r["retention"] for r in rows) / len(rows),
                            cards_below_target=sum(r["cards_below_target"] for r in rows),
                            profiles=profiles))

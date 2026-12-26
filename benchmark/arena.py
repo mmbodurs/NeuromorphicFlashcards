@@ -262,6 +262,16 @@ def _workload(policy, cards, days, seed, *, sessions_per_day=0, gain_scale=1.0, 
     return result
 
 
+def validate_study_conditions(days, sessions_per_day, gain_scale, intro_days):
+    """Validate attendance and learning settings shared by both trial types."""
+    if type(sessions_per_day) is not int or not 0 <= sessions_per_day <= 1440:
+        raise ValueError("Sessions per day must be an integer from 0 to 1440")
+    if type(intro_days) is not int or not 0 <= intro_days <= days or (intro_days and sessions_per_day != 1):
+        raise ValueError("Intro days require one session per day and must fit within the trial")
+    if not np.isfinite(gain_scale) or gain_scale <= 0:
+        raise ValueError("Gain scale must be positive and finite")
+
+
 def evaluate(cards=1000, events=20, days=180, seed=421, *, compare_traces=False,
              sessions_per_day=0, gain_scale=1.0, intro_days=0):
     """Return chronological holdout metrics and free-running daily probe results.
@@ -274,12 +284,7 @@ def evaluate(cards=1000, events=20, days=180, seed=421, *, compare_traces=False,
     for value, minimum in [(cards, 1), (events, 5), (days, 1), (seed, 0)]:
         if type(value) is not int or value < minimum:
             raise ValueError("Invalid trial size or seed")
-    if type(sessions_per_day) is not int or not 0 <= sessions_per_day <= 1440:
-        raise ValueError("Sessions per day must be an integer from 0 to 1440")
-    if type(intro_days) is not int or not 0 <= intro_days <= days or (intro_days and sessions_per_day != 1):
-        raise ValueError("Intro days require one session per day and must fit within the trial")
-    if not np.isfinite(gain_scale) or gain_scale <= 0:
-        raise ValueError("Gain scale must be positive and finite")
+    validate_study_conditions(days, sessions_per_day, gain_scale, intro_days)
     policies = TRACE_COMPARISON if compare_traces else POLICIES
     rows = _replay(cards, events, seed, policies, gain_scale)
     for policy in policies:

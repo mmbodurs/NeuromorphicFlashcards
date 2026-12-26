@@ -70,3 +70,33 @@ def test_candidate_cli_returns_all_conditions_and_reproducible_summary(capsys):
 def test_invalid_trace_arguments_are_cli_errors(extra):
     with pytest.raises(SystemExit, match="2"):
         main(["trace", *extra])
+
+
+@pytest.mark.parametrize("args,sessions,gain,intro", [
+    (["--sessions-per-day", "1", "--gain-scale", "0.75", "--intro-days", "3"], 1, 0.75, 3),
+    (["--sessions-per-day", "0"], 0, 1., 0),
+    (["--gain-scale", "0.75"], 0, 0.75, 0),
+])
+def test_trace_single_condition_replays_each_seed(capsys, args, sessions, gain, intro):
+    candidate = Candidate(20, 0.085, 0.5, 300, 0.55, 0.15, 0.4)
+    main(["trace", "--cards", "20", "--days", "12", "--seeds", "3", "4",
+          "--params", "20", "0.085", "0.5", "300", "0.55", "0.15", "0.4", *args])
+    result = json.loads(capsys.readouterr().out)
+    group, = result["conditions"]
+    assert (group["sessions_per_day"], group["gain_scale"], group["intro_days"]) == (sessions, gain, intro)
+    rows = [_workload(candidate.build, 20, 12, seed, sessions_per_day=sessions,
+                      gain_scale=gain, intro_days=intro) for seed in (3, 4)]
+    assert result["summary"]["runs"] == 2
+    assert group["mean_reviews"] == pytest.approx(sum(r["reviews_per_card"] for r in rows) / 2)
+    assert group["min_profile"] == min(p["retention"] for r in rows for p in r["profiles"])
+    assert group["cards_below_target"] == sum(r["cards_below_target"] for r in rows)
+
+
+@pytest.mark.parametrize("args", [
+    ["--intro-days", "3"], ["--sessions-per-day", "2", "--intro-days", "1"],
+    ["--sessions-per-day", "1", "--intro-days", "181"], ["--sessions-per-day", "-1"],
+    ["--sessions-per-day", "1441"], ["--gain-scale", "0"], ["--gain-scale", "nan"],
+])
+def test_trace_rejects_invalid_study_conditions(args):
+    with pytest.raises(SystemExit, match="2"):
+        main(["trace", *args])

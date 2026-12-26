@@ -5,6 +5,13 @@ import json
 from pathlib import Path
 
 
+def _study_options(parser):
+    parser.add_argument("--sessions-per-day", type=int, help="Daily study sessions (0 for exact due times)")
+    parser.add_argument("--intro-days", type=int, default=0,
+                        help="Add midday sessions for the first N days with --sessions-per-day 1")
+    parser.add_argument("--gain-scale", type=float, help="Learning gain multiplier after successful recall")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Synthetic flashcard experiments")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -13,16 +20,16 @@ def main(argv=None):
     trial.add_argument("--events", type=int, default=20, help="Common replay rounds including introduction")
     trial.add_argument("--days", type=int, default=180, help="Independent workload horizon")
     trial.add_argument("--seed", type=int, default=421)
-    trial.add_argument("--sessions-per-day", type=int, default=0,
-                       help="Equally spaced study sessions per day (default: review exactly when due)")
-    trial.add_argument("--intro-days", type=int, default=0,
-                       help="Add midday sessions for the first N days with --sessions-per-day 1")
-    trial.add_argument("--gain-scale", type=float, default=1.,
-                       help="Multiplier for simulated learning after successful recall (default: 1)")
+    _study_options(trial)
+    trial.set_defaults(sessions_per_day=0, gain_scale=1.)
     trial.add_argument("--compare-traces", action="store_true",
                        help="Also evaluate experimental two-trace schedules at the same 90%% target")
     trial.add_argument("--json", action="store_true", help="Include validation, calibration bins and profile results")
-    trace = commands.add_parser("trace", help="Check one two-trace setting under five study conditions")
+    trace = commands.add_parser(
+        "trace", help="Check one two-trace setting under five conditions or one custom condition",
+        description="Use five conditions by default. Set attendance or gain for one condition "
+                    "(unspecified values use exact due times and unit gain).")
+    _study_options(trace)
     trace.add_argument("--params", nargs=7, type=float, default=(100, .06, .8, 300, .55, .2, .75),
                        metavar=("START_DAYS", "GROWTH", "SHRINK", "MAX_TAU_DAYS", "ETA_SLOW", "ALPHA", "RETAINED"))
     trace.add_argument("--cards", type=int, default=1000)
@@ -39,7 +46,9 @@ def main(argv=None):
     try:
         if args.command == "trace":
             from .trace_search import Candidate, evaluate_candidate
-            report = evaluate_candidate(Candidate(*args.params), args.seeds, args.cards, args.days)
+            report = evaluate_candidate(Candidate(*args.params), args.seeds, args.cards, args.days,
+                                        sessions_per_day=args.sessions_per_day, gain_scale=args.gain_scale,
+                                        intro_days=args.intro_days)
             print(json.dumps(report, indent=2, allow_nan=False))
             return
         if args.command == "plot":
