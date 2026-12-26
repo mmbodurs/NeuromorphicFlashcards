@@ -68,3 +68,50 @@ def test_cli_records_conditions(capsys):
     assert report["settings"]["sessions_per_day"] == 2
     assert report["settings"]["gain_scale"] == 0.75
     assert all(0 <= row["mean_delay_hours"] < 12 for row in report["results"])
+
+
+def test_half_day_sessions_end_at_the_requested_day():
+    visits = []
+
+    class Frequent:
+        def __init__(self, cards):
+            pass
+
+        def update(self, ids, now, grades):
+            visits.extend(now)
+            return np.full(len(ids), 0.25)
+
+    result = _workload(Frequent, 1, 4, 17, sessions_per_day=1, intro_days=2)
+    assert visits == [0, 0.5, 1, 1.5, 2, 3, 4]
+    assert result["reviews"] == 6
+    assert result["mean_delay_hours"] == pytest.approx(10)
+
+
+def test_interval_crossing_intro_boundary_respects_next_daily_slot():
+    visits = []
+
+    class Spaced:
+        def __init__(self, cards):
+            pass
+
+        def update(self, ids, now, grades):
+            visits.extend(now)
+            return np.array([1.5]) if now[0] == 0 else np.array([0.6])
+
+    _workload(Spaced, 1, 4, 22, sessions_per_day=1, intro_days=2)
+    assert visits == [0, 1.5, 3, 4]
+
+
+def test_intro_covering_entire_trial_matches_twice_daily(capsys):
+    twice = evaluate(cards=9, events=5, days=5, sessions_per_day=2)
+    main(["run", "--cards", "9", "--events", "5", "--days", "5", "--sessions-per-day", "1",
+          "--intro-days", "5", "--json"])
+    report = json.loads(capsys.readouterr().out)
+    assert report["settings"]["intro_days"] == 5
+    assert report["results"] == twice
+
+
+@pytest.mark.parametrize("sessions, intro", [(0, 7), (2, 7), (1, -1), (1, 1.5), (1, 181)])
+def test_intro_needs_a_daily_followup_schedule(sessions, intro):
+    with pytest.raises(ValueError):
+        evaluate(sessions_per_day=sessions, intro_days=intro)

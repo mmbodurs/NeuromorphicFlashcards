@@ -206,10 +206,12 @@ class _TraceAudit:
         }
 
 
-def _workload(policy, cards, days, seed, *, sessions_per_day=0, gain_scale=1.0):
+def _workload(policy, cards, days, seed, *, sessions_per_day=0, gain_scale=1.0, intro_days=0):
     """Review immediately when due (0) or at the next equally spaced session.
 
     Round the delay up in session units, keeping the calendar on its grid.
+    With intro_days > 0 the first days have sessions every half day, then
+    cards wait for the first whole day at or after their planned due time.
     Planned limits and realized sub-day reviews are counted separately.
     """
     model = policy(cards)
@@ -225,7 +227,9 @@ def _workload(policy, cards, days, seed, *, sessions_per_day=0, gain_scale=1.0):
     delay_days = 0.
     while ids.size:
         planned = now + interval
-        if sessions_per_day:
+        if intro_days:
+            due = np.where(planned <= intro_days, np.ceil(2 * planned) / 2, np.ceil(planned))
+        elif sessions_per_day:
             slots = np.ceil(interval * sessions_per_day)
             due = (np.rint(now * sessions_per_day) + slots) / sessions_per_day
         else:
@@ -259,10 +263,12 @@ def _workload(policy, cards, days, seed, *, sessions_per_day=0, gain_scale=1.0):
 
 
 def evaluate(cards=1000, events=20, days=180, seed=421, *, compare_traces=False,
-             sessions_per_day=0, gain_scale=1.0):
+             sessions_per_day=0, gain_scale=1.0, intro_days=0):
     """Return chronological holdout metrics and free-running daily probe results.
     Events >= 5, cards and days >= 1, seed >= 0; all counts are integers.
     sessions_per_day=0 follows due times, 1..1440 models regular attendance.
+    For one session per day, intro_days in [0, days] adds a midday session
+    on those initial days. Attendance only affects the workload trial.
     Positive gain_scale multiplies success gains for all profiles in both trials.
     """
     for value, minimum in [(cards, 1), (events, 5), (days, 1), (seed, 0)]:
@@ -270,6 +276,8 @@ def evaluate(cards=1000, events=20, days=180, seed=421, *, compare_traces=False,
             raise ValueError("Invalid trial size or seed")
     if type(sessions_per_day) is not int or not 0 <= sessions_per_day <= 1440:
         raise ValueError("Sessions per day must be an integer from 0 to 1440")
+    if type(intro_days) is not int or not 0 <= intro_days <= days or (intro_days and sessions_per_day != 1):
+        raise ValueError("Intro days require one session per day and must fit within the trial")
     if not np.isfinite(gain_scale) or gain_scale <= 0:
         raise ValueError("Gain scale must be positive and finite")
     policies = TRACE_COMPARISON if compare_traces else POLICIES
@@ -277,7 +285,7 @@ def evaluate(cards=1000, events=20, days=180, seed=421, *, compare_traces=False,
     for policy in policies:
         row = rows[policy.name]
         row.update(_workload(policy, cards, days, seed, sessions_per_day=sessions_per_day,
-                             gain_scale=gain_scale))
+                             gain_scale=gain_scale, intro_days=intro_days))
         errors = row.get("calibration", row).pop("profile_errors", {})
         for profile in row["profiles"]:
             profile.update(errors.get(profile["profile"], {"test_log_loss": None, "test_rmse": None}))

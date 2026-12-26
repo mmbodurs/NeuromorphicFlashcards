@@ -15,6 +15,8 @@ def main(argv=None):
     trial.add_argument("--seed", type=int, default=421)
     trial.add_argument("--sessions-per-day", type=int, default=0,
                        help="Equally spaced study sessions per day (default: review exactly when due)")
+    trial.add_argument("--intro-days", type=int, default=0,
+                       help="Add midday sessions for the first N days with --sessions-per-day 1")
     trial.add_argument("--gain-scale", type=float, default=1.,
                        help="Multiplier for simulated learning after successful recall (default: 1)")
     trial.add_argument("--compare-traces", action="store_true",
@@ -58,6 +60,8 @@ def main(argv=None):
             settings["compare_traces"] = True
         if args.sessions_per_day:
             settings["sessions_per_day"] = args.sessions_per_day
+        if args.intro_days:
+            settings["intro_days"] = args.intro_days
         if args.gain_scale != 1:
             settings["gain_scale"] = args.gain_scale
         results = evaluate(**settings)
@@ -68,6 +72,8 @@ def main(argv=None):
         return
     print(f"{args.cards} cards | {args.events} replay rounds | {args.days} workload days | seed {args.seed}")
     print(f"Sessions/day: {args.sessions_per_day or 'as due'} | learning gain multiplier: {args.gain_scale:g}")
+    if args.intro_days:
+        print(f"Extra midday session on each of the first {args.intro_days} days.")
     print(f"{'Model':<16} {'Log-loss':>9} {'RMSE':>8} {'Reviews/card':>13} {'Daily recall':>13} {'>=90%':>7}")
     for row in results:
         loss, rmse = ["--" if row[k] is None else f"{row[k]:.4f}" for k in ("log_loss", "rmse")]
