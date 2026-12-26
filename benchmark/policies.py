@@ -38,18 +38,23 @@ class DualTrace:
 
     def review(self, ids, now, grades):
         """Return both planned delays in days and the full LIF response for plotting."""
+        result = self.observe(ids, now, grades)
+        interval, _ = schedule(result.fast, result.slow, self.params, slow_days=self.slow_days[ids])
+        return interval, result
+
+    def observe(self, ids, now, grades):
+        """Apply ordered answers without solving for an unused continuous due time."""
         elapsed = now - self.last[ids]
         tau = self.slow_days[ids]
         result = advance(self.fast[ids], self.slow[ids], self.voltage[ids],
                          elapsed, grades, self.params, slow_days=tau)
         spacing = np.where(self.introduced[ids], elapsed, 0.)
         next_tau = self._next_tau(tau, spacing, np.asarray(grades))
-        interval, _ = schedule(result.fast, result.slow, self.params, slow_days=next_tau)
         self.fast[ids], self.slow[ids] = result.fast, result.slow
         self.voltage[ids], self.last[ids] = result.voltage, now
         self.slow_days[ids] = next_tau
         self.introduced[ids] = True
-        return interval, result
+        return result
 
 
 class ConsolidatedTrace(DualTrace):

@@ -15,6 +15,10 @@ def _study_options(parser):
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Synthetic flashcard experiments")
     commands = parser.add_subparsers(dest="command", required=True)
+    ablation = commands.add_parser("ablate", help="Compare trace, linked LIF and shuffled prerequisites")
+    ablation.add_argument("--cards", type=int, default=1000, help="Target cards, with as many prerequisites")
+    ablation.add_argument("--days", type=int, default=180)
+    ablation.add_argument("--seeds", nargs="+", type=int, default=list(range(15001, 15051)))
     calibration = commands.add_parser("calibrate", help="Fit a screened readout and measure its Pareto frontier")
     calibration.add_argument("--cards", type=int, default=1000)
     calibration.add_argument("--days", type=int, default=180)
@@ -55,6 +59,11 @@ def main(argv=None):
     plot.add_argument("--output", required=True, type=Path, help="Output image path, e.g. trace.png")
     args = parser.parse_args(argv)
     try:
+        if args.command == "ablate":
+            from .ablation import ablate
+            result = ablate(args.seeds, cards=args.cards, days=args.days)
+            print(json.dumps(result, indent=2, allow_nan=False))
+            return
         if args.command == "revlog":
             from .revlog import load_revlog, replay
             print(json.dumps(replay(load_revlog(args.path, unit=args.time_unit)), indent=2, allow_nan=False))

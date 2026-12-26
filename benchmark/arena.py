@@ -114,10 +114,12 @@ class Students:
             if mask.any():
                 yield name, mask
 
-    def review(self, ids, now, draw, quality):
+    def review(self, ids, now, draw, quality, *, assistance=0.):
+        """An optional cue rescues a fraction in [0, 1] of otherwise missed answers."""
         elapsed = now - self.last[ids]
         half = self.half[ids]
-        success = draw < self.probability(elapsed, half, self.lapse[ids])
+        p = self.probability(elapsed, half, self.lapse[ids])
+        success = draw < p + (1-p)*assistance
         self.half[ids] = np.where(success, np.minimum(365, half + self.gain[ids]*(1+elapsed/half)),
                                   np.maximum(self.initial[ids], 0.6*half))
         self.last[ids] = now
